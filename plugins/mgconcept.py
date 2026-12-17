@@ -30,12 +30,14 @@ from Crypto.Util.Padding import unpad
 from base64 import b64encode, b64decode
 def decode(tn):
   key = "638udh3829162018".encode("utf8")
-  iv = "fedcba9876543210".encode("utf8")
-  ciphertext = bytearray.fromhex(b64decode(tn.encode()).hex())
+  encrypted_data, encoded_iv = tn.rsplit(":", 1)
+  ciphertext = b64decode(encrypted_data, validate=True)
+  iv = b64decode(encoded_iv, validate=True)
+  if len(iv) != AES.block_size:
+    raise ValueError("MGConcept link contains an invalid IV")
   cipher = AES.new(key, AES.MODE_CBC, iv)
   plaintext = unpad(cipher.decrypt(ciphertext), AES.block_size)
-  url=plaintext.decode('utf-8')
-  return url
+  return plaintext.decode("utf-8")
 @bot.on_message(filters.command(["mgconcept"]))
 async def account_login(bot: Client, m: Message):
     global cancel
