@@ -24,6 +24,7 @@
 import os
 from config import Config
 from pyrogram import Client, idle
+from pyrogram.errors import FloodWait
 import asyncio, logging
 import tgcrypto
 from pyromod import listen
@@ -61,7 +62,19 @@ if __name__ == "__main__" :
     )
     
     async def main():
-        await bot.start()
+        while True:
+            try:
+                await bot.start()
+                break
+            except FloodWait as e:
+                wait_time = max(1, int(getattr(e, "value", getattr(e, "x", 60)))) + 5
+                LOGGER.warning(
+                    "Telegram authorization rate-limited this bot. "
+                    "Retrying in %s seconds (FloodWait).",
+                    wait_time
+                )
+                await asyncio.sleep(wait_time)
+
         bot_info  = await bot.get_me()
         LOGGER.info(f"<--- @{bot_info.username} Started (c) STARKBOT --->")
         await idle()
