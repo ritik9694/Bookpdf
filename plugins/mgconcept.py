@@ -173,21 +173,19 @@ async def account_login(bot: Client, m: Message):
                 topicid = res4["data"]
                 print(topicid)
                 for data in topicid:
-                  tid = (data["Title"])
-                  with open(f'{mm} - {t_name1}.txt', 'a') as f:
-                    if len(data["download_link"])>0:
-                        tn = (data["download_link"])
-                        try:
-                          url = decode(tn)
-                        except:pass
-                        mtext = f"{tid}:{url}\n"
-                        open(f"{mm} - {course_title}.txt", "a").write(mtext)
-                    if len(data["pdf_link"])>0:
-                        try:
-                          url = decode(tn)
-                        except:pass
-                        mtext = f"{tid}:{url}\n"
-                        open(f"{mm} - {course_title}.txt", "a").write(mtext)
+                  title = data.get("Title", "Untitled")
+                  for link_key in ("download_link", "pdf_link"):
+                    encrypted_link = data.get(link_key)
+                    if not encrypted_link:
+                      continue
+                    try:
+                      decoded_url = decode(encrypted_link)
+                    except Exception as decode_error:
+                      logging.warning("MGConcept could not decode %s for %s: %s", link_key, title, decode_error)
+                      continue
+                    if decoded_url:
+                      with open(f"{mm} - {course_title}.txt", "a", encoding="utf-8") as output_file:
+                        output_file.write(f"{title}:{decoded_url}\n")
         await prog.delete(True)        
         await m.reply_document(f"{mm} - {course_title}.txt",caption = f"```{mm} - {course_title}```" )
         os.remove(f"{mm} - {course_title}.txt")
