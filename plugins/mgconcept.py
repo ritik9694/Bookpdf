@@ -111,8 +111,7 @@ async def account_login(bot: Client, m: Message):
     await editable1.delete(True)
     html = scraper.get("https://mgconceptapi.classx.co.in/get/course_by_id?id=" + raw_text2,headers=hdr1).json()
     course_title = html["data"][0]["course_name"]
-    scraper = cloudscraper.create_scraper()
-    html = scraper.get("https://mgconceptapi.classx.co.in/get/allsubjectfrmlivecourseclass?courseid=" + raw_text2,headers=hdr1).content
+    html = scraper.get("https://mgconceptapi.classx.co.in/get/allsubjectfrmlivecourseclass?courseid=" + raw_text2,headers=hdr1, timeout=30).content
     output0 = json.loads(html)
     subjID = output0["data"]
     cool = ""
@@ -139,8 +138,13 @@ async def account_login(bot: Client, m: Message):
         xv = raw_text3.split('&')
         for y in range(0,len(xv)):
             raw_text3 =xv[y]
-            res3 = requests.get("https://mgconceptapi.classx.co.in/get/alltopicfrmlivecourseclass?courseid=" + raw_text2,"&subjectid=" + raw_text3, headers=hdr1)
-            b_data2 = res3.json()['data']
+            topic_url = "https://mgconceptapi.classx.co.in/get/alltopicfrmlivecourseclass?courseid=" + raw_text2 + "&subjectid=" + raw_text3
+            res3 = scraper.get(topic_url, headers=hdr1, timeout=30)
+            topic_response = res3.json()
+            if res3.status_code != 200 or not isinstance(topic_response, dict) or "data" not in topic_response:
+                await m.reply_text(f"MGConcept topic request failed (HTTP {res3.status_code}, subject ID {raw_text3}).")
+                return
+            b_data2 = topic_response["data"]
             for data in b_data2:
                 t_name = (data["topic_name"])
                 tid = (data["topicid"])
@@ -153,7 +157,11 @@ async def account_login(bot: Client, m: Message):
                         "Authorization": token
                         }
                         
-                res4 = requests.get("https://mgconceptapi.classx.co.in/get/livecourseclassbycoursesubtopconceptapiv3?courseid=" + raw_text2 + "&subjectid=" + raw_text3 + "&topicid=" + tid + "&start=-1",headers=hdr11).json()
+                res4_response = scraper.get("https://mgconceptapi.classx.co.in/get/livecourseclassbycoursesubtopconceptapiv3?courseid=" + raw_text2 + "&subjectid=" + raw_text3 + "&topicid=" + tid + "&start=-1",headers=hdr11, timeout=30)
+                res4 = res4_response.json()
+                if res4_response.status_code != 200 or not isinstance(res4, dict) or "data" not in res4:
+                    await m.reply_text(f"MGConcept video request failed (HTTP {res4_response.status_code}, topic ID {tid}).")
+                    return
                 topicid = res4["data"]
                 print(topicid)
                 for data in topicid:
