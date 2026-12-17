@@ -101,11 +101,10 @@ async def account_login(bot: Client, m: Message):
             logging.warning("MGConcept batch list exceeded Telegram message limit; list may be incomplete")
             cool = ""
         cool += aa
-    await editable.edit("Login successful.")
     if not cool.strip():
         await editable.edit("MGConcept returned course data, but no readable batch list was generated. Please retry or share the selected account's response details.")
         return
-    await editable.edit(f"You have these batches:\n\n{FFF}\n\n{cool}")
+    editable = await m.reply_text(f"You have these batches:\n\n{FFF}\n\n{cool}")
     editable1 = await m.reply_text("Now send the Batch ID to download.")
     input2 = message = await bot.listen(editable.chat.id)
     raw_text2 = input2.text
