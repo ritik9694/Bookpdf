@@ -94,13 +94,16 @@ async def account_login(bot: Client, m: Message):
     for data in b_data:
         t_name1 =data['course_name']
         FFF = "**BATCH-ID - BATCH NAME - INSTRUCTOR**"
-        aa = f" ```{data['id']}```      - **{data['course_name']}**\n\n"
+        aa = f"<code>{data['id']}</code> - <b>{data['course_name']}</b>\n\n"
         if len(f'{cool}{aa}') > 4096:
             print(aa)
             cool = ""
         cool += aa
     await editable.edit("**login Successful**")
-    await editable.edit(f'{"**You have these batches :-**"}\n\n{FFF}\n\n{cool}')
+    if not cool.strip():
+        await editable.edit("MGConcept returned course data, but no readable batch list was generated. Please retry or share the selected account's response details.")
+        return
+    await editable.edit(f"<b>You have these batches:</b>\n\n{FFF}\n\n{cool}")
     editable1 = await m.reply_text("**Now send the Batch ID to Download**")
     input2 = message = await bot.listen(editable.chat.id)
     raw_text2 = input2.text
@@ -118,9 +121,12 @@ async def account_login(bot: Client, m: Message):
       subjid = sub["subjectid"]
       idid = f"{subjid}&"
       subjname = sub["subject_name"]
-      aa = f" ```{subjid}```      - **{subjname}**\n\n"
+      aa = f"<code>{subjid}</code> - <b>{subjname}</b>\n\n"
       cool += aa
       vj += idid
+    if not isinstance(subjID, list) or not subjID or not cool.strip():
+      await editable.edit("Selected batch returned no subjects from MGConcept. Login worked, but this batch's subject list is empty or unavailable. Try another batch ID.")
+      return
     await editable.edit(cool)
     editable1= await m.reply_text(f"Now send the **Topic IDs** to Download\n\nSend like this **1&2&3&4** so on\nor copy paste or edit **below ids** according to you :\n\n**Enter this to download full batch :-**\n```{vj}```")
     input3 = message = await bot.listen(editable.chat.id)
