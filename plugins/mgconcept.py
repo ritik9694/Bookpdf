@@ -76,10 +76,20 @@ async def account_login(bot: Client, m: Message):
         }
     #print(userid)
     #print(token)
-    await editable.edit("**login Successful**")
     cour_url = "https://mgconceptapi.classx.co.in/get/mycourse?userid="
-    res1 = requests.get("https://mgconceptapi.classx.co.in/get/mycourse?userid="+userid, headers=hdr1)
-    b_data = res1.json()['data']
+    res1 = scraper.get("https://mgconceptapi.classx.co.in/get/mycourse?userid="+userid, headers=hdr1, timeout=30)
+    try:
+        course_response = res1.json()
+    except ValueError:
+        await editable.edit(f"MGConcept server returned an invalid response (HTTP {res1.status_code}). Please try again later.")
+        return
+    if res1.status_code != 200 or not isinstance(course_response, dict) or "data" not in course_response:
+        await editable.edit(f"MGConcept course request failed (HTTP {res1.status_code}). Please try again later.")
+        return
+    b_data = course_response["data"]
+    if not isinstance(b_data, list) or not b_data:
+        await editable.edit("**Login successful, but no courses were returned by MGConcept.**")
+        return
     cool = ""
     for data in b_data:
         t_name1 =data['course_name']
@@ -89,6 +99,7 @@ async def account_login(bot: Client, m: Message):
             print(aa)
             cool = ""
         cool += aa
+    await editable.edit("**login Successful**")
     await editable.edit(f'{"**You have these batches :-**"}\n\n{FFF}\n\n{cool}')
     editable1 = await m.reply_text("**Now send the Batch ID to Download**")
     input2 = message = await bot.listen(editable.chat.id)
