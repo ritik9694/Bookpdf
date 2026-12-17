@@ -140,7 +140,11 @@ async def account_login(bot: Client, m: Message):
             raw_text3 =xv[y]
             topic_url = "https://mgconceptapi.classx.co.in/get/alltopicfrmlivecourseclass?courseid=" + raw_text2 + "&subjectid=" + raw_text3
             res3 = scraper.get(topic_url, headers=hdr1, timeout=30)
-            topic_response = res3.json()
+            try:
+                topic_response = res3.json()
+            except ValueError:
+                await m.reply_text(f"MGConcept topic API returned non-JSON data (HTTP {res3.status_code}, subject ID {raw_text3}).")
+                return
             if res3.status_code != 200 or not isinstance(topic_response, dict) or "data" not in topic_response:
                 await m.reply_text(f"MGConcept topic request failed (HTTP {res3.status_code}, subject ID {raw_text3}).")
                 return
@@ -158,7 +162,11 @@ async def account_login(bot: Client, m: Message):
                         }
                         
                 res4_response = scraper.get("https://mgconceptapi.classx.co.in/get/livecourseclassbycoursesubtopconceptapiv3?courseid=" + raw_text2 + "&subjectid=" + raw_text3 + "&topicid=" + tid + "&start=-1",headers=hdr11, timeout=30)
-                res4 = res4_response.json()
+                try:
+                    res4 = res4_response.json()
+                except ValueError:
+                    await m.reply_text(f"MGConcept video API returned non-JSON data (HTTP {res4_response.status_code}, topic ID {tid}).")
+                    return
                 if res4_response.status_code != 200 or not isinstance(res4, dict) or "data" not in res4:
                     await m.reply_text(f"MGConcept video request failed (HTTP {res4_response.status_code}, topic ID {tid}).")
                     return
