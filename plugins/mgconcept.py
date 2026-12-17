@@ -90,23 +90,23 @@ async def account_login(bot: Client, m: Message):
         return
     b_data = course_response["data"]
     if not isinstance(b_data, list) or not b_data:
-        await editable.edit("**Login successful, but no courses were returned by MGConcept.**")
+        await editable.edit("Login successful, but no courses were returned by MGConcept.")
         return
     cool = ""
     for data in b_data:
         t_name1 =data['course_name']
         FFF = "**BATCH-ID - BATCH NAME - INSTRUCTOR**"
-        aa = f"<code>{str(str(data['id']))}</code> - <b>{html.escape(str(data['course_name']))}</b>\n\n"
+        aa = f"{data['id']} - {data['course_name']}\n\n"
         if len(f'{cool}{aa}') > 4096:
             logging.warning("MGConcept batch list exceeded Telegram message limit; list may be incomplete")
             cool = ""
         cool += aa
-    await editable.edit("**login Successful**")
+    await editable.edit("Login successful.")
     if not cool.strip():
         await editable.edit("MGConcept returned course data, but no readable batch list was generated. Please retry or share the selected account's response details.")
         return
     await editable.edit(f"You have these batches:\n\n{FFF}\n\n{cool}")
-    editable1 = await m.reply_text("**Now send the Batch ID to Download**")
+    editable1 = await m.reply_text("Now send the Batch ID to download.")
     input2 = message = await bot.listen(editable.chat.id)
     raw_text2 = input2.text
     await input2.delete(True)
@@ -122,19 +122,19 @@ async def account_login(bot: Client, m: Message):
       subjid = sub["subjectid"]
       idid = f"{subjid}&"
       subjname = sub["subject_name"]
-      aa = f"<code>{html.escape(str(subjid))}</code> - <b>{html.escape(str(subjname))}</b>\n\n"
+      aa = f"{subjid} - {subjname}\n\n"
       cool += aa
       vj += idid
     if not isinstance(subjID, list) or not subjID or not cool.strip():
       await editable.edit("Selected batch returned no subjects from MGConcept. Login worked, but this batch's subject list is empty or unavailable. Try another batch ID.")
       return
     await editable.edit(cool)
-    editable1= await m.reply_text(f"Now send the <b>Topic IDs</b> to Download\n\nSend like this <code>1&amp;2&amp;3&amp;4</code> so on\nor copy paste or edit <b>below ids</b> according to you :\n\n<b>Enter this to download full batch :-</b>\n<code>{html.escape(vj)}</code>")
+    editable1= await m.reply_text(f"Now send the Topic IDs to Download\n\nSend like this: 1&2&3&4\nor copy-paste/edit the IDs below:\n\nEnter this to download full batch:\n{vj}")
     input3 = message = await bot.listen(editable.chat.id)
     raw_text3 = input3.text
     await input3.delete(True)
     await editable1.delete(True)
-    prog = await editable.edit("**Extracting Videos Links Please Wait  📥 **")
+    prog = await editable.edit("Extracting video and PDF links. Please wait…")
     try:
         mm = "MgConcept-Institute"
         xv = raw_text3.split('&')
@@ -192,7 +192,7 @@ async def account_login(bot: Client, m: Message):
                       with open(f"{mm} - {course_title}.txt", "a", encoding="utf-8") as output_file:
                         output_file.write(f"{title}:{decoded_url}\n")
         await prog.delete(True)        
-        await m.reply_document(f"{mm} - {course_title}.txt",caption = f"<code>{html.escape(mm + ' - ' + str(course_title))}</code>" )
+        await m.reply_document(f"{mm} - {course_title}.txt",caption = f"{mm} - {course_title}" )
         os.remove(f"{mm} - {course_title}.txt")
         await editable.delete(True)
     except Exception as e:
