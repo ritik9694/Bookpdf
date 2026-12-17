@@ -132,7 +132,7 @@ async def account_login(bot: Client, m: Message):
         aa = f" ```{data['id']}```      - **{data['course_name']}**\n\n"
         # aa=f"**Batch Name -** {data['batchName']}\n**Batch ID -** ```{data['id']}```\n**By -** {data['instructorName']}\n\n"
         if len(f'{cool}{aa}') > 4096:
-            print(aa)
+            logging.warning("TXT batch list exceeded Telegram message limit; resetting displayed batch list")
             cool = ""
         cool += aa
     await editable.edit(f'{"**You have these batches :-**"}\n\n{FFF}\n\n{cool}')
