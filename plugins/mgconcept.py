@@ -23,6 +23,7 @@ import logging
 import os
 import sys
 import re
+import html
 from pyrogram import Client as bot
 import cloudscraper
 from Crypto.Cipher import AES
@@ -96,9 +97,9 @@ async def account_login(bot: Client, m: Message):
     for data in b_data:
         t_name1 =data['course_name']
         FFF = "**BATCH-ID - BATCH NAME - INSTRUCTOR**"
-        aa = f"<code>{data['id']}</code> - <b>{data['course_name']}</b>\n\n"
+        aa = f"<code>{html.escape(str(data['id']))}</code> - <b>{html.escape(str(data['course_name']))}</b>\n\n"
         if len(f'{cool}{aa}') > 4096:
-            print(aa)
+            logging.warning("MGConcept batch list exceeded Telegram message limit; list may be incomplete")
             cool = ""
         cool += aa
     await editable.edit("**login Successful**")
@@ -122,14 +123,14 @@ async def account_login(bot: Client, m: Message):
       subjid = sub["subjectid"]
       idid = f"{subjid}&"
       subjname = sub["subject_name"]
-      aa = f"<code>{subjid}</code> - <b>{subjname}</b>\n\n"
+      aa = f"<code>{html.escape(str(subjid))}</code> - <b>{html.escape(str(subjname))}</b>\n\n"
       cool += aa
       vj += idid
     if not isinstance(subjID, list) or not subjID or not cool.strip():
       await editable.edit("Selected batch returned no subjects from MGConcept. Login worked, but this batch's subject list is empty or unavailable. Try another batch ID.")
       return
     await editable.edit(cool)
-    editable1= await m.reply_text(f"Now send the **Topic IDs** to Download\n\nSend like this **1&2&3&4** so on\nor copy paste or edit **below ids** according to you :\n\n**Enter this to download full batch :-**\n```{vj}```")
+    editable1= await m.reply_text(f"Now send the <b>Topic IDs</b> to Download\n\nSend like this <code>1&amp;2&amp;3&amp;4</code> so on\nor copy paste or edit <b>below ids</b> according to you :\n\n<b>Enter this to download full batch :-</b>\n<code>{html.escape(vj)}</code>")
     input3 = message = await bot.listen(editable.chat.id)
     raw_text3 = input3.text
     await input3.delete(True)
@@ -154,7 +155,7 @@ async def account_login(bot: Client, m: Message):
             for data in b_data2:
                 t_name = (data["topic_name"])
                 tid = (data["topicid"])
-                print(tid,t_name)
+                logging.info("MGConcept processing topic_id=%s name=%s", tid, t_name)
                 hdr11 = {
                         "Host": "mgconceptapi.classx.co.in",
                         "Client-Service": "Appx",
@@ -173,7 +174,10 @@ async def account_login(bot: Client, m: Message):
                     await m.reply_text(f"MGConcept video request failed (HTTP {res4_response.status_code}, topic ID {tid}).")
                     return
                 topicid = res4["data"]
-                print(topicid)
+                if not isinstance(topicid, list):
+                    logging.warning("MGConcept topic response data is not a list (topic_id=%s)", tid)
+                    continue
+                logging.info("MGConcept topic_id=%s returned %d resources", tid, len(topicid))
                 for data in topicid:
                   title = data.get("Title", "Untitled")
                   for link_key in ("download_link", "pdf_link"):
@@ -189,7 +193,7 @@ async def account_login(bot: Client, m: Message):
                       with open(f"{mm} - {course_title}.txt", "a", encoding="utf-8") as output_file:
                         output_file.write(f"{title}:{decoded_url}\n")
         await prog.delete(True)        
-        await m.reply_document(f"{mm} - {course_title}.txt",caption = f"```{mm} - {course_title}```" )
+        await m.reply_document(f"{mm} - {course_title}.txt",caption = f"<code>{html.escape(mm + ' - ' + str(course_title))}</code>" )
         os.remove(f"{mm} - {course_title}.txt")
         await editable.delete(True)
     except Exception as e:
