@@ -23,7 +23,6 @@ import logging
 import os
 import sys
 import re
-import html
 from pyrogram import Client as bot
 import cloudscraper
 from Crypto.Cipher import AES
@@ -97,7 +96,7 @@ async def account_login(bot: Client, m: Message):
     for data in b_data:
         t_name1 =data['course_name']
         FFF = "**BATCH-ID - BATCH NAME - INSTRUCTOR**"
-        aa = f"<code>{html.escape(str(data['id']))}</code> - <b>{html.escape(str(data['course_name']))}</b>\n\n"
+        aa = f"<code>{str(str(data['id']))}</code> - <b>{html.escape(str(data['course_name']))}</b>\n\n"
         if len(f'{cool}{aa}') > 4096:
             logging.warning("MGConcept batch list exceeded Telegram message limit; list may be incomplete")
             cool = ""
@@ -106,16 +105,16 @@ async def account_login(bot: Client, m: Message):
     if not cool.strip():
         await editable.edit("MGConcept returned course data, but no readable batch list was generated. Please retry or share the selected account's response details.")
         return
-    await editable.edit(f"<b>You have these batches:</b>\n\n{FFF}\n\n{cool}")
+    await editable.edit(f"You have these batches:\n\n{FFF}\n\n{cool}")
     editable1 = await m.reply_text("**Now send the Batch ID to Download**")
     input2 = message = await bot.listen(editable.chat.id)
     raw_text2 = input2.text
     await input2.delete(True)
     await editable1.delete(True)
-    html = scraper.get("https://mgconceptapi.classx.co.in/get/course_by_id?id=" + raw_text2,headers=hdr1).json()
-    course_title = html["data"][0]["course_name"]
-    html = scraper.get("https://mgconceptapi.classx.co.in/get/allsubjectfrmlivecourseclass?courseid=" + raw_text2,headers=hdr1, timeout=30).content
-    output0 = json.loads(html)
+    course_detail_response = scraper.get("https://mgconceptapi.classx.co.in/get/course_by_id?id=" + raw_text2,headers=hdr1, timeout=30).json()
+    course_title = course_detail_response["data"][0]["course_name"]
+    subjects_response_content = scraper.get("https://mgconceptapi.classx.co.in/get/allsubjectfrmlivecourseclass?courseid=" + raw_text2,headers=hdr1, timeout=30).content
+    output0 = json.loads(subjects_response_content)
     subjID = output0["data"]
     cool = ""
     vj = ""
@@ -155,7 +154,7 @@ async def account_login(bot: Client, m: Message):
             for data in b_data2:
                 t_name = (data["topic_name"])
                 tid = (data["topicid"])
-                logging.info("MGConcept processing topic_id=%s name=%s", tid, t_name)
+                logging.info("MGConcept processing topic_id=%s", tid)
                 hdr11 = {
                         "Host": "mgconceptapi.classx.co.in",
                         "Client-Service": "Appx",
