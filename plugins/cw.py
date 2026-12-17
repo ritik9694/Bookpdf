@@ -81,31 +81,66 @@ async def account_login(bot: Client, m: Message):
         "user-agent": "okhttp/5.0.0-alpha.2",
         'Connection': 'Keep-Alive'
        }
-    #proxy_host = ['47.254.153.200:80']
-    #proxies = {
-     #       'https': proxy_host,
-     #       'http': proxy_host,
-     #   }
-    editable = await m.reply_text("Send **ID & Password** in this manner otherwise bot will not respond.\n\nSend like this:-  **ID*Password** \n or \nSend **TOKEN** like This this:-  **TOKEN**" )
+    # Login input: ID*Password or an existing API token.
+    editable = await m.reply_text(
+        "Send **ID*Password** to log in, or send an existing **TOKEN**."
+    )
     input1: Message = await bot.listen(editable.chat.id)
-    raw_text = input1.text
+    raw_text = (input1.text or "").strip()
     s = requests.Session()
+
     if "*" in raw_text:
-      data["email"] = raw_text.split("*")[0]
-      data["password"] = raw_text.split("*")[1]
-      await input1.delete(True)
-      #s = requests.Session()
-      response = s.post(url = url, headers=headers, json=data, timeout=10)
-      if response.status_code == 200:
-          data = response.json()
-          token = data["data"]["token"]
-          await m.reply_text(token)
-      else:
-           await m.reply_text("go back to response")
-      #token = "4ffd1627981589c0a1261f7a114fbbf8bc87c6d9"
-      await m.reply_text(f"```{token}```")
+        user_id, password = raw_text.split("*", 1)
+        if not user_id.strip() or not password.strip():
+            await m.reply_text("Login format invalid. Send **ID*Password** with both fields filled.")
+            return
+
+        data["email"] = user_id.strip()
+        data["password"] = password.strip()
+        await input1.delete(True)
+
+        # Let requests calculate Content-Length for the actual JSON body.
+        login_headers = {
+            key: value for key, value in headers.items()
+            if key.lower() not in ("host", "content-length")
+        }
+        try:
+            response = s.post(url=url, headers=login_headers, json=data, timeout=20)
+        except requests.RequestException as exc:
+            await m.reply_text(f"CW login request failed: {type(exc).__name__}. Please try again.")
+            return
+
+        try:
+            login_result = response.json()
+        except ValueError:
+            login_result = {}
+
+        token = (
+            login_result.get("data", {}).get("token")
+            if isinstance(login_result, dict) and isinstance(login_result.get("data"), dict)
+            else None
+        )
+        if response.status_code != 200 or not token:
+            error_message = ""
+            if isinstance(login_result, dict):
+                error_message = (
+                    login_result.get("message")
+                    or login_result.get("msg")
+                    or login_result.get("error")
+                    or ""
+                )
+            if not error_message:
+                error_message = response.text.strip()[:300]
+            await m.reply_text(
+                f"CW login failed (HTTP {response.status_code}). "
+                f"{error_message or 'API did not return an authentication token.'}"
+            )
+            return
     else:
-      token = raw_text
+        token = raw_text
+        if not token:
+            await m.reply_text("Token empty hai. **ID*Password** ya valid **TOKEN** bhejein.")
+            return
     html1 = s.get("https://elearn.crwilladmin.com/api/v1/comp/my-batch?&token=" + token).json()
     topicid = html1["data"]["batchData"]
     cool=""
