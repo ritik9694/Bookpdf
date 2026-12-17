@@ -1,3 +1,4 @@
+import asyncio
 import urllib
 import urllib.parse
 import requests
@@ -6,6 +7,7 @@ import subprocess
 from pyrogram.types.messages_and_media import message
 import helper
 from pyromod import listen
+import pyromod.listen.listen as pyromod_listen
 from pyrogram.types import Message
 import tgcrypto
 import pyrogram
@@ -53,6 +55,7 @@ async def account_login(bot: Client, m: Message):
           }
     info = {"email": "", "password": ""}
     #7355971781*73559717
+    pyromod_listen.loop = asyncio.get_running_loop()
     input1: Message = await bot.listen(editable.chat.id)
     raw_text = input1.text
     info["email"] = raw_text.split("*")[0]
