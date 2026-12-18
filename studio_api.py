@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import secrets
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import unpad
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, field_validator
+
+ROOT = Path(__file__).resolve().parent
+STUDIO_DIR = ROOT / "studio"
+STORE = Path(os.environ.get("PROVIDER_STORE", str(ROOT / "data" / "providers.json")))
+ADMIN_TOKEN = os.environ.get("STUDIO_ADMIN_TOKEN", "").strip()
+MG_KEY = b"638udh3829162018"
+
+app = FastAPI(title="Bookpdf Studio API", docs_url=None, redoc_url=None)
+app.mount("/studio", StaticFiles(directory=str(STUDIO_DIR), html=True), name="studio")
+
+
+class ProviderIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    adapter: str = Field(pattern=r"^(appx|classplus|classx|custom_rest|manual)$")
+    base_url: str = Field(default="", max_length=300)
+    login_path: str = Field(default="", max_length=200)
+    batches_path: str = Field(default="", max_length=200)
+    contents_path: str = Field(default="", max_length=200)
+    auth_mode: str = Field(default="none", pattern=r"^(none|bearer|header|login_token)$")
+    resource_types: list[str] = Field(default_factory=lambda: ["video", "pdf"])
+    notes: str = Field(default="", max_length=500)
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if value and not re.match(r"^https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$", value):
+            raise ValueError("Base URL must be an HTTPS origin, without a path.")
+        return value
+
+    @field_validator("resource_types")
+    @classmethod
+    def validate_resource_types(cls, value: list[str]) -> list[str]:
+        allowed = {"video", "pdf", "other"}
+        if not value or any(v not in allowed for v in value):
+            raise ValueError("Choose video, pdf and/or other resource types.")
+        return list(dict.fromkeys(value))
+
+
+def _read() -> list[dict[str, Any]]:
+    if not STORE.exists():
+        return []
+    try:
+        data = json.loads(STORE.read_text("utf-8"))
+        return data if isinstance(data, list) else []
+    except (OSError, json.JSONDecodeError):
+        raise HTTPException(500, "Provider registry could not be read.")
+
+
+def _write(rows: list[dict[str, Any]]) -> None:
+    STORE.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="providers-", suffix=".json", dir=str(STORE.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(rows, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, STORE)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _admin(authorization: str | None) -> None:
+    if not ADMIN_TOKEN:
+        raise HTTPException(503, "Studio admin is disabled. Set STUDIO_ADMIN_TOKEN on the server.")
+    supplied = (authorization or "").removeprefix("Bearer ").strip()
+    if not supplied or not secrets.compare_digest(supplied, ADMIN_TOKEN):
+        raise HTTPException(401, "Admin authorization required.")
+
+
+@app.get("/")
+def home():
+    return RedirectResponse("/studio/")
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "service": "bookpdf-studio", "admin_configured": bool(ADMIN_TOKEN)}
+
+
+@app.get("/api/providers")
+def list_providers():
+    return {"providers": _read()}
+
+
+@app.post("/api/providers", status_code=201)
+def add_provider(payload: ProviderIn, authorization: str | None = Header(default=None)):
+    _admin(authorization)
+    rows = _read()
+    if any(p.get("slug") == payload.slug for p in rows):
+        raise HTTPException(409, "An institute with this slug already exists.")
+    row = payload.model_dump()
+    row.update({"status": "configuration_only", "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()})
+    rows.append(row)
+    _write(rows)
+    return {"provider": row, "message": "Institute saved. A provider-specific adapter is still required before extraction can run."}
+
+
+@app.delete("/api/providers/{slug}")
+def remove_provider(slug: str, authorization: str | None = Header(default=None)):
+    _admin(authorization)
+    rows = _read()
+    updated = [p for p in rows if p.get("slug") != slug]
+    if len(updated) == len(rows):
+        raise HTTPException(404, "Institute not found.")
+    _write(updated)
+    return {"ok": True, "deleted": slug}
+
+
+@app.post("/api/decode/mgconcept")
+def decode_mgconcept(payload: dict[str, str]):
+    value = (payload.get("payload") or "").strip()
+    try:
+        encrypted, encoded_iv = value.rsplit(":", 1)
+        ciphertext = base64.b64decode(encrypted, validate=True)
+        iv = base64.b64decode(encoded_iv, validate=True)
+        if len(iv) != AES.block_size or not ciphertext or len(ciphertext) % AES.block_size:
+            raise ValueError("Invalid ciphertext or IV.")
+        cipher = AES.new(MG_KEY, AES.MODE_CBC, iv)
+        decoded = unpad(cipher.decrypt(ciphertext), AES.block_size).decode("utf-8")
+        return {"decoded": decoded}
+    except Exception:
+        raise HTTPException(400, "Payload invalid hai ya MGConcept format se match nahi karta.")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("studio_api:app", host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), reload=False)
