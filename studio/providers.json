@@ -302,5 +302,117 @@
     ],
     "status": "web_api_ready",
     "notes": "Dedicated authenticated adapter. Email/mobile + password or runtime bearer token; active catalog, folder traversal and e-books. Verify signed media URLs with a live account."
+  },
+  {
+    "name": "Khan Global Studies (KGS)",
+    "slug": "kgs",
+    "adapter": "kgs",
+    "base_url": "https://api.khanglobalstudies.com",
+    "login_path": "/cms/all-courses?medium=0",
+    "batches_path": "/cms/all-courses?medium=0",
+    "contents_path": "/v1/courses/{batch_id}",
+    "auth_mode": "none",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "Public catalog adapter: lists KGS CMS courses and resolves course/video details into direct HLS/PDF URLs. Live catalog response shape still needs smoke-test verification."
+  },
+  {
+    "name": "Moodle LMS",
+    "slug": "moodle",
+    "adapter": "moodle",
+    "base_url": "",
+    "login_path": "/login/token.php",
+    "batches_path": "/webservice/rest/server.php · core_enrol_get_users_courses",
+    "contents_path": "/webservice/rest/server.php · core_course_get_contents",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "Standard Moodle Mobile Web Service login or existing token; enrolled course listing and section/module/file extraction. Enter the Moodle HTTPS portal URL."
+  },
+  {
+    "name": "VideoCrypt",
+    "slug": "videocrypt",
+    "adapter": "custom_rest",
+    "base_url": "https://appapi.videocrypt.in",
+    "login_path": "/data_model/master_hit/get_app_details",
+    "batches_path": "/data_model/course/get_courses",
+    "contents_path": "/data_model/course/get_master_data",
+    "auth_mode": "bearer",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "configuration_only",
+    "notes": "Provider family detected in reference bundle. Dedicated App ID/JWT and nested folder resolver still require a tested app profile."
+  },
+  {
+    "name": "Study LAB",
+    "slug": "studylab",
+    "adapter": "custom_rest",
+    "base_url": "https://appapi.videocrypt.in",
+    "login_path": "/data_model/master_hit/content",
+    "batches_path": "/data_model/course/get_courses",
+    "contents_path": "/data_model/course_deprecated/get_course_detail",
+    "auth_mode": "bearer",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "configuration_only",
+    "notes": "VideoCrypt App ID 655 profile. Dedicated userId/JWT headers and folder traversal still require live account validation."
+  },
+  {
+    "name": "SelectionWay",
+    "slug": "selectionway",
+    "adapter": "custom_rest",
+    "base_url": "https://backend.opsolve.xyz",
+    "login_path": "/api/v1/auth/v2/login-with-pin",
+    "batches_path": "/api/v1/livecourse-content/{slug}",
+    "contents_path": "/api/v1/livecourse-content/{slug}",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "configuration_only",
+    "notes": "Reference endpoints identified; Phone/PIN request schema and slug discovery need provider-specific live verification before activation."
+  },
+  {
+    "name": "Graphy / Spayee",
+    "slug": "graphy",
+    "adapter": "custom_rest",
+    "base_url": "",
+    "login_path": "/s/authenticate",
+    "batches_path": "/s/courses/{id}/items",
+    "contents_path": "/s/courses/{id}/items",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "configuration_only",
+    "notes": "Portal-specific Graphy/Spayee domains and learner session flow need a verified tenant URL and login response mapping."
+  },
+  {
+    "name": "Zoho TrainerCentral",
+    "slug": "trainercentral",
+    "adapter": "custom_rest",
+    "base_url": "",
+    "login_path": "/accounts/p/{zaid}/signin/v2/lookup",
+    "batches_path": "/showtime/api/v4/viewer/courses.json",
+    "contents_path": "/showtime/api/v4/viewer/attendcourse.json",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "configuration_only",
+    "notes": "Zoho IAM v2 plus tenant-specific portal, CSRF and CDN URL resolver require live tenant verification."
   }
 ]
