@@ -414,5 +414,37 @@
     ],
     "status": "configuration_only",
     "notes": "Zoho IAM v2 plus tenant-specific portal, CSRF and CDN URL resolver require live tenant verification."
+  },
+  {
+    "name": "Rojgar With Ankit",
+    "slug": "rojgar-with-ankit",
+    "adapter": "appx",
+    "base_url": "https://rozgarapinew.teachx.in",
+    "login_path": "/post/login",
+    "batches_path": "/get/mycourse",
+    "contents_path": "/get/livecourseclassbycoursesubtopconceptapiv3",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "Uses existing RWA/TeachX session adapter. Reference also lists phone OTP API; OTP workflow is not yet wired into the web workbench."
+  },
+  {
+    "name": "Utkarsh / E-Utkarsh",
+    "slug": "utkarsh",
+    "adapter": "custom_rest",
+    "base_url": "https://e-utkarsh.com",
+    "login_path": "/web/Auth/login",
+    "batches_path": "/web/Profile/my_course",
+    "contents_path": "/web/Profile/my_course",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "configuration_only",
+    "notes": "Reference AES/CSRF and encrypted response flow identified; dedicated web session and course traversal adapter still needs implementation."
   }
 ]
