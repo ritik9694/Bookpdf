@@ -149,7 +149,7 @@ def logout(session_id: str) -> bool:
     return _SESSIONS.pop(session_id, None) is not None
 
 
-def login(slug: str, username: str = "", password: str = "", token: str = "") -> Dict[str, Any]:
+def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if slug in CLASSX or slug in RWA or slug == "samyak-ias":
         if slug in RWA:
             base = RWA[slug]
@@ -262,6 +262,8 @@ def login(slug: str, username: str = "", password: str = "", token: str = "") ->
         if not uid or not auth:
             raise ValueError("Chandra login did not return a session.")
         return _store(ProviderSession(slug, "chandra", http, str(uid), str(auth)))
+    if provider_config and provider_config.get("adapter") == "custom_rest":
+        return _custom_login(slug, username, password, token, provider_config)
     raise ValueError("This provider does not have a web adapter yet.")
 
 
@@ -300,6 +302,8 @@ def batches(session_id: str) -> List[Dict[str, str]]:
         data = _json(row.http.get("https://auth.exampurcache.xyz/mycourses", timeout=25), "Batch list").get("data") or []
         return [{"id": str(x.get("_id", "")), "name": str(x.get("title") or "Untitled batch")}
                 for x in data if isinstance(x, dict) and x.get("_id")]
+    if row.kind == "custom_rest":
+        return _custom_batches(row)
     if row.kind == "chandra":
         headers = {"Auth": os.environ.get("CHANDRA_APP_AUTH", "").strip(), "token": row.token}
         body = {"user_id": row.user_id, "course_type": "videos", "payment_type": "paid"}
@@ -402,6 +406,9 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 material = _json(row.http.get(f"https://auth.exampurcache.xyz/course_material/material/{sid}/{batch_id}/{cid}",
                                               timeout=25), "Chapter material")
                 _walk_urls(material, items, str(subject.get("title") or "Lesson"))
+    elif row.kind == "custom_rest":
+        payload = _custom_extract(row, batch_id)
+        _walk_urls(payload, items, "Resource")
     elif row.kind == "chandra":
         auth = {"Auth": os.environ.get("CHANDRA_APP_AUTH", "").strip(), "token": row.token}
         subjects = _json(row.http.get(
@@ -462,3 +469,100 @@ def _classplus_walk(row: ProviderSession, course_id: str, nodes: list, items: li
                                       params={"courseId": course_id, "folderId": node_id}, timeout=25),
                          "Folder content").get("data") or {}
             _classplus_walk(row, course_id, data.get("courseContent") or [], items, seen)
+
+def _custom_endpoint(base: str, path: str) -> str:
+    from urllib.parse import urljoin, urlparse
+    if not base.startswith("https://") or not path or path.startswith("//"):
+        raise ValueError("Custom REST adapter requires an HTTPS base URL and relative endpoint paths.")
+    url = urljoin(base.rstrip("/") + "/", path.lstrip("/"))
+    if urlparse(url).netloc != urlparse(base).netloc:
+        raise ValueError("Custom REST endpoint must remain on the configured host.")
+    return url
+
+
+def _find_array(value: Any) -> list:
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        for key in ("batches", "courses", "items", "results", "data", "courseList"):
+            if key in value:
+                found = _find_array(value[key])
+                if found:
+                    return found
+        for child in value.values():
+            if isinstance(child, (dict, list)):
+                found = _find_array(child)
+                if found:
+                    return found
+    return []
+
+
+def _find_token(value: Any) -> str:
+    if isinstance(value, dict):
+        for key in ("access_token", "token", "authToken", "auth_token", "jwt"):
+            if value.get(key):
+                return str(value[key])
+        for child in value.values():
+            found = _find_token(child)
+            if found:
+                return found
+    return ""
+
+
+def _custom_login(slug: str, username: str, password: str, token: str,
+                  config: Dict[str, Any]) -> Dict[str, Any]:
+    base = str(config.get("base_url") or "").rstrip("/")
+    mode = str(config.get("auth_mode") or "none")
+    http = requests.Session()
+    auth_token = token.strip()
+    if mode == "login_token":
+        path = str(config.get("login_path") or "")
+        if not username.strip() or not password or not path:
+            raise ValueError("Custom REST login needs username, password and login endpoint.")
+        url = _custom_endpoint(base, path)
+        response = http.post(url, json={"email": username.strip(), "username": username.strip(),
+                                        "phone": username.strip(), "password": password}, timeout=25)
+        data = _json(response, "Custom provider login")
+        auth_token = _find_token(data)
+        if not auth_token and not http.cookies:
+            raise ValueError("Login response did not include a recognized token or session cookie.")
+    elif mode in ("bearer", "header"):
+        if not auth_token:
+            raise ValueError("A runtime access token is required.")
+    if mode == "bearer" and auth_token:
+        http.headers["Authorization"] = "Bearer " + auth_token
+    elif mode == "header" and auth_token:
+        http.headers["Authorization"] = auth_token
+    return _store(ProviderSession(slug, "custom_rest", http, token=auth_token,
+                                  extra={"config": config, "base": base}))
+
+
+def _custom_batches(row: ProviderSession) -> List[Dict[str, str]]:
+    config = row.extra["config"]
+    path = str(config.get("batches_path") or "")
+    if not path:
+        raise ValueError("Configure the batch-list endpoint for this provider.")
+    response = row.http.get(_custom_endpoint(row.extra["base"], path), timeout=25)
+    data = _json(response, "Custom batch list")
+    rows = _find_array(data)
+    result = []
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        ident = item.get("id") or item.get("batchId") or item.get("courseId") or item.get("_id")
+        name = item.get("name") or item.get("batchName") or item.get("course_name") or item.get("title")
+        if ident:
+            result.append({"id": str(ident), "name": str(name or "Untitled batch")})
+    return result
+
+
+def _custom_extract(row: ProviderSession, batch_id: str) -> Any:
+    config = row.extra["config"]
+    path = str(config.get("contents_path") or "")
+    if not path:
+        raise ValueError("Configure the content endpoint for this provider.")
+    path = path.replace("{batch_id}", batch_id).replace("{course_id}", batch_id)
+    url = _custom_endpoint(row.extra["base"], path)
+    response = row.http.get(url, params={"batch_id": batch_id, "batchId": batch_id,
+                                         "course_id": batch_id, "courseId": batch_id}, timeout=35)
+    return _json(response, "Custom course content")
