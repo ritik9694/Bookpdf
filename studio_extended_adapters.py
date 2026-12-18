@@ -363,3 +363,159 @@ def selectionway_extract(row: Any, batch_id: str) -> Dict[str, Any]:
             "warnings": warnings, "count": len(items),
             "video_count": sum(x["type"] == "video" for x in items),
             "pdf_count": sum(x["type"] == "pdf" for x in items)}
+
+
+# VideoCrypt family (the JWT and User ID are supplied by the account owner).
+_VIDEOCRYPT_API = "https://appapi.videocrypt.in/data_model"
+
+
+def videocrypt_login(slug: str, token: str, user_id: str) -> Dict[str, Any]:
+    import re
+    access = str(token or "").strip().removeprefix("Bearer ").strip()
+    uid = str(user_id or "").strip()
+    if not access or not uid:
+        raise ValueError("VideoCrypt/Study LAB requires your own JWT token and User ID.")
+    if len(access) > 4096 or not re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", uid):
+        raise ValueError("Invalid VideoCrypt token or User ID format.")
+    app_id = "655" if slug == "studylab" else "166"
+    http = requests.Session()
+    http.headers.update({"Accept": "application/json, text/plain, */*",
+                         "Content-Type": "application/json",
+                         "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+                         "Jwt": access, "Userid": uid, "Devicetype": "4",
+                         "Version": "1", "Lang": "1", "Appid": app_id})
+    return {"kind": "videocrypt", "http": http, "user_id": uid,
+            "token": access, "extra": {"app_id": app_id, "api": _VIDEOCRYPT_API,
+                                       "provider_slug": slug}}
+
+
+def _vc_payload(response: Any, label: str) -> Any:
+    data = _json(response, label)
+    for _ in range(3):
+        if isinstance(data, dict) and isinstance(data.get("data"), (dict, list)):
+            data = data["data"]
+        else:
+            break
+    return data
+
+
+def _vc_rows(data: Any) -> List[Dict[str, Any]]:
+    found: List[Dict[str, Any]] = []
+    seen: set = set()
+    def visit(value: Any, depth: int = 0) -> None:
+        if depth > 7 or len(found) >= 5000:
+            return
+        if isinstance(value, list):
+            for child in value: visit(child, depth + 1)
+        elif isinstance(value, dict):
+            ident = (value.get("id") or value.get("course_id") or value.get("courseid") or
+                     value.get("batch_id") or value.get("batchid") or value.get("folder_id"))
+            name = (value.get("course_name") or value.get("courseName") or value.get("batch_name") or
+                    value.get("batchName") or value.get("title") or value.get("name"))
+            if ident is not None and name:
+                key = str(ident)
+                if key not in seen:
+                    seen.add(key); found.append({"id": key, "name": str(name)})
+            for child in value.values():
+                if isinstance(child, (dict, list)): visit(child, depth + 1)
+    visit(data)
+    return found
+
+
+def videocrypt_batches(row: Any) -> List[Dict[str, str]]:
+    path = row.extra["api"] + "/course/get_courses"
+    errors = []
+    attempts = [
+        ("GET", {"userid": row.user_id, "user_id": row.user_id, "app_id": row.extra["app_id"]}),
+        ("POST", {"userid": row.user_id, "user_id": row.user_id, "app_id": row.extra["app_id"]}),
+        ("POST", {"user_id": row.user_id, "appId": row.extra["app_id"]}),
+    ]
+    for method, payload in attempts:
+        try:
+            response = (row.http.get(path, params=payload, timeout=30) if method == "GET"
+                        else row.http.post(path, json=payload, timeout=30))
+            rows = _vc_rows(_vc_payload(response, "VideoCrypt batch catalog"))
+            if rows:
+                row.extra["catalog"] = rows
+                return rows
+        except Exception as exc:
+            errors.append(str(exc)[:120])
+    raise ValueError("VideoCrypt catalog could not be parsed. Check JWT/User ID and app access. " +
+                     (errors[-1] if errors else "The response may be encrypted or use another payload schema."))
+
+
+def _vc_walk(value: Any, items: List[Dict[str, Any]], subject: str = "", topic: str = "",
+             seen: Any = None, depth: int = 0) -> None:
+    if seen is None: seen = set()
+    if depth > 12 or len(items) >= 12000: return
+    if isinstance(value, list):
+        for child in value: _vc_walk(child, items, subject, topic, seen, depth + 1)
+        return
+    if not isinstance(value, dict): return
+    name = str(value.get("name") or value.get("title") or value.get("lecture_name") or
+               value.get("video_name") or value.get("file_name") or topic or "Resource")
+    section = str(value.get("subject_name") or value.get("subjectName") or value.get("subject") or subject)
+    next_topic = str(value.get("folder_name") or value.get("chapter_name") or value.get("topic_name") or
+                     value.get("name") or topic)
+    for key, child in value.items():
+        if isinstance(child, str) and child.strip().startswith(("https://", "http://")):
+            url = child.strip()
+            low = (key + " " + url.split("?", 1)[0]).lower()
+            kind = "pdf" if ".pdf" in low else "video" if any(x in low for x in
+                   (".m3u8", ".mp4", ".mpd", ".mkv", ".webm")) else "other"
+            if kind != "other" and url not in seen:
+                seen.add(url)
+                items.append({"name": name[:240], "url": url, "type": kind,
+                              "subject": section, "topic": next_topic})
+        elif isinstance(child, (dict, list)):
+            _vc_walk(child, items, section, next_topic, seen, depth + 1)
+
+
+def videocrypt_extract(row: Any, batch_id: str) -> Dict[str, Any]:
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", str(batch_id or "")):
+        raise ValueError("Invalid VideoCrypt course ID.")
+    base, app_id, course_id = row.extra["api"], row.extra["app_id"], str(batch_id)
+    items: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+    catalog = row.extra.get("catalog") or []
+    selected = next((x for x in catalog if x["id"] == course_id), {})
+    title = selected.get("name") or ("Study LAB batch " if app_id == "655" else "VideoCrypt batch ") + course_id
+    probes = [
+        ("/course/get_master_data", {"courseid": course_id, "userid": row.user_id, "app_id": app_id}),
+        ("/course/get_master_data", {"course_id": course_id, "user_id": row.user_id, "appId": app_id}),
+        ("/content/get_folder_list", {"courseid": course_id, "userid": row.user_id, "app_id": app_id}),
+        ("/content/get_folder_list", {"course_id": course_id, "user_id": row.user_id, "appId": app_id}),
+    ]
+    payloads, errors = [], []
+    for endpoint, body in probes:
+        try:
+            data = _vc_payload(row.http.post(base + endpoint, json=body, timeout=35),
+                               "VideoCrypt " + endpoint.rsplit("/", 1)[-1])
+            if data:
+                payloads.append(data); _vc_walk(data, items, title, title)
+        except Exception as exc:
+            errors.append(str(exc)[:100])
+    folder_ids = set()
+    def collect_folders(value: Any, depth: int = 0) -> None:
+        if depth > 10: return
+        if isinstance(value, list):
+            for x in value: collect_folders(x, depth + 1)
+        elif isinstance(value, dict):
+            for key, val in value.items():
+                if key.lower() in ("folder_id", "folderid") and val is not None:
+                    folder_ids.add(str(val))
+                elif isinstance(val, (dict, list)): collect_folders(val, depth + 1)
+    for payload in payloads: collect_folders(payload)
+    for folder_id in list(folder_ids)[:300]:
+        try:
+            data = _vc_payload(row.http.post(base + "/content/get_folder_list",
+                json={"folderid": folder_id, "userid": row.user_id, "app_id": app_id}, timeout=25),
+                "VideoCrypt folder")
+            _vc_walk(data, items, title, folder_id)
+        except Exception as exc: errors.append(str(exc)[:80])
+    if not items:
+        warnings.append("No direct HLS/MP4/PDF URLs found. Some VideoCrypt responses are AES-encrypted; this adapter does not embed app-private cipher keys. Updated payload schema or provider-authorized cipher configuration may be needed.")
+    return {"title": title, "items": items, "warnings": warnings, "count": len(items),
+            "video_count": sum(x["type"] == "video" for x in items),
+            "pdf_count": sum(x["type"] == "pdf" for x in items)}
