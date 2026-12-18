@@ -1,34 +1,42 @@
 # Bookpdf · txtExtractor Studio
 
-## Start the combined app
+## Start
 
-Set the environment variables below, then run:
+Set the environment variables and run `python run_services.py`. The Studio opens at `/studio/`; the existing Pyrogram bot starts alongside it.
 
-```bash
-python run_services.py
-```
+Required server variables:
+- `BOT_TOKEN`, `API_ID`, `API_HASH`, `AUTH_USERS`
+- `STUDIO_ADMIN_TOKEN` — long random value for Studio admin actions
 
-The Studio opens at `/studio/`; the existing Pyrogram bot starts alongside it.
+Optional:
+- `PROVIDER_STORE=/data/providers.json` — persistent provider registry path
+- `CHANDRA_APP_AUTH` — Chandra app integration value; required only for Chandra Institute
 
-Required secrets (never commit them):
-- `BOT_TOKEN`
-- `API_ID`
-- `API_HASH`
-- `AUTH_USERS`
-- `STUDIO_ADMIN_TOKEN` (long random value; required for Add/Remove Institute)
+Mount a persistent volume at `/data` and set `PROVIDER_STORE=/data/providers.json` on Railway/Render if institute registry entries must survive instance replacement.
 
-Optional persistence:
-- `PROVIDER_STORE=/data/providers.json`
+## Provider adapters
 
-Mount a persistent volume at `/data` and set `PROVIDER_STORE=/data/providers.json` on Railway/Render. Without a persistent volume, newly added provider entries may be lost when the service is rebuilt or its filesystem is reset.
+The Studio now has a unified web login → batch listing → extraction workbench. It ports the provider API flows present in the upstream `NtrRaz/txtExtractor` handlers:
 
-## Provider Adapters / Add Institute
+- AppX/ClassX family: E1 Coaching, Vidya Bihar, Ocean Gurukul, Winners Institute, RG Vikramjeet
+- TeachX/AppX RWA: Rojgar with Ankit, The Last Exam, The Mission Institute
+- Samyak IAS
+- Physics Wallah and Khan GS (PenPencil access-token flow)
+- CareerWill
+- Classplus
+- Exampur
+- MGConcept (separate adapter with its own cipher format)
+- Chandra Institute (requires `CHANDRA_APP_AUTH`)
 
-The registry supports AppX, Classplus, ClassX, Custom REST and Manual configurations. The API validates and stores non-secret metadata only. It deliberately does not store passwords, bearer tokens, API keys or Telegram session files.
+These adapters return video/PDF/link manifests; they do not download course media. AppX/ClassX encrypted links are decrypted server-side. Sessions are held in process memory for up to 30 minutes of inactivity and cleared on logout or process restart. Passwords and tokens are not written to the provider registry.
 
-Saving an institute creates a registry entry with `configuration_only` status. To make extraction work, implement and register its provider-specific adapter for login, batch listing, subjects/topics and video/PDF URL extraction. Existing Pyrogram handlers remain unchanged and working; the Studio does not pretend that a registry entry is already an extractor.
+**Verification note:** CI validates Python compilation, JavaScript syntax, registry structure and API tests. Each provider still needs a real account smoke test because provider APIs, account permissions, and response formats can change. PW/Khan and Classplus require a current access token in the Studio form. Chandra requires `CHANDRA_APP_AUTH` on the server.
 
-Admin requests use `Authorization: Bearer <STUDIO_ADMIN_TOKEN>`. The browser asks for this token when adding/removing an institute and does not persist it.
+The original hosted Studio's additional platform templates (for example VideoCrypt, Study LAB, SelectionWay, Vidyagram, Graphy, TrainerCentral and Moodle) are not implemented by the public `NtrRaz/txtExtractor` provider handlers. They need their exact provider endpoints/auth flows or their adapter source before they can be ported reliably; they are not marked as working adapters here.
+
+## Admin and security
+
+Admin requests use `Authorization: Bearer <STUDIO_ADMIN_TOKEN>`. The browser asks for this token when adding/removing an institute and does not persist it. Never commit populated `.env` files or Telegram session files. Rotate any credentials previously committed to Git history. Run the Studio behind HTTPS.
 
 ## Routes
 
@@ -36,11 +44,14 @@ Admin requests use `Authorization: Bearer <STUDIO_ADMIN_TOKEN>`. The browser ask
 - `GET /api/providers`
 - `POST /api/providers` (admin)
 - `DELETE /api/providers/{slug}` (admin)
+- `POST /api/adapters/{slug}/login`
+- `POST /api/adapters/{slug}/batches`
+- `POST /api/adapters/{slug}/extract`
+- `POST /api/adapters/{slug}/logout`
+- `POST /api/adapters/mgconcept/login|batches|extract|logout`
 - `POST /api/decode/mgconcept`
-- `POST /api/adapters/mgconcept/login` (credentials are not persisted)
-- `POST /api/adapters/mgconcept/batches` (temporary server-side session)
-- `POST /api/adapters/mgconcept/extract` (video/PDF link manifest)
-- `POST /api/adapters/mgconcept/logout`
+- `POST /api/telegram/check|publish`
+- `GET /api/telegram/jobs/{job_id}`
 
 ## Local development
 
@@ -53,10 +64,3 @@ export AUTH_USERS=...
 export STUDIO_ADMIN_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 python run_services.py
 ```
-
-
-## Web adapter coverage
-
-MGConcept is the first live web adapter. It supports account login, batch listing, subject/topic traversal, encrypted resource-link decoding, and importing the resulting video/PDF manifest into the Batch Extractor. Its temporary authenticated session is held in process memory for up to 30 minutes of inactivity and is cleared on logout or process restart. Run behind HTTPS; do not expose this API over plain HTTP.
-
-The remaining provider entries are still Telegram-handler integrations until their own API flows are ported and tested. A registry entry is not evidence that its web adapter is ready.
