@@ -7,7 +7,7 @@ import re
 import secrets
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
@@ -86,7 +86,7 @@ def _write(rows: list[dict[str, Any]]) -> None:
             os.unlink(tmp)
 
 
-def _admin(authorization: str | None) -> None:
+def _admin(authorization: Optional[str]) -> None:
     if not ADMIN_TOKEN:
         raise HTTPException(503, "Studio admin is disabled. Set STUDIO_ADMIN_TOKEN on the server.")
     supplied = (authorization or "").removeprefix("Bearer ").strip()
