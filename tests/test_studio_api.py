@@ -185,15 +185,15 @@ class StudioApiTests(unittest.TestCase):
                     return FakeResponse({"data":[{"Title":"Lecture","download_link":encrypted,"pdf_link":""}]})
                 raise AssertionError(url)
         with patch.object(studio_provider_adapters.cloudscraper,"create_scraper",FakeSession):
-            login=self.client.post("/api/adapters/appx-universal/login",json={"username":"9876543210","password":"secret","base_url":"https://parmaracademyapi.classx.co.in"})
+            login=self.client.post("/api/adapters/parmar-academy/login",json={"username":"9876543210","password":"secret"})
             self.assertEqual(login.status_code,200)
             sid=login.json()["session_id"]
-            batches=self.client.post("/api/adapters/appx-universal/batches",json={"session_id":sid})
+            batches=self.client.post("/api/adapters/parmar-academy/batches",json={"session_id":sid})
             self.assertEqual(batches.json()["batches"][0]["id"],"b77")
-            result=self.client.post("/api/adapters/appx-universal/extract",json={"session_id":sid,"batch_id":"b77"})
+            result=self.client.post("/api/adapters/parmar-academy/extract",json={"session_id":sid,"batch_id":"b77"})
             self.assertEqual(result.status_code,200)
             self.assertEqual(result.json()["items"][0]["url"],"https://cdn.example.in/lecture.m3u8")
-            self.client.post("/api/adapters/appx-universal/logout",json={"session_id":sid})
+            self.client.post("/api/adapters/parmar-academy/logout",json={"session_id":sid})
 
     def test_telegram_publish_api_requires_admin(self):
         response = self.client.post("/api/telegram/check", json={"channel": "@demo"})
