@@ -1,5 +1,21 @@
 [
   {
+    "name": "Universal AppX / TeachX / ClassX",
+    "slug": "appx-universal",
+    "adapter": "appx",
+    "base_url": "",
+    "login_path": "/post/userLogin · /post/login",
+    "batches_path": "/get/mycoursev2 · /get/mycourse",
+    "contents_path": "/get/allsubjectfrmlivecourseclass → /get/alltopicfrmlivecourseclass → /get/livecourseclassbycoursesubtopconceptapiv3",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "Host-configurable AppX login/token adapter, AppX headers, AES-128-CBC URL decode and batch → subject → topic traversal. Verify each institute with a live account."
+  },
+  {
     "name": "MGConcept",
     "slug": "mgconcept",
     "adapter": "classx",
