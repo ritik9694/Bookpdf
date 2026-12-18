@@ -156,9 +156,11 @@ def login(slug: str, username: str = "", password: str = "", token: str = "") ->
         elif slug == "samyak-ias":
             base = "https://samyakapi.teachx.in"
             login_path = "/pages/login2"
+            login_url = "https://samyak.teachx.in/pages/login2"
             kind = "samyak"
         else:
             base, login_path, _ = CLASSX[slug]
+            login_url = base + "/" + login_path
             kind = "classx"
         if not username.strip() or not password:
             raise ValueError("Email/mobile and password are required.")
@@ -167,7 +169,7 @@ def login(slug: str, username: str = "", password: str = "", token: str = "") ->
                    "User_app_category": "", "Language": "en",
                    "Content-Type": "application/x-www-form-urlencoded",
                    "User-Agent": "okhttp/4.9.1", "Client-Service": "Appx"}
-        resp = http.post(base + login_path, data={"email": username.strip(), "password": password},
+        resp = http.post(login_url if slug == "samyak-ias" else base + login_path, data={"email": username.strip(), "password": password},
                          headers=headers, timeout=(8, 25))
         data = _json(resp, "Login").get("data") or {}
         uid, auth = data.get("userid"), data.get("token")
