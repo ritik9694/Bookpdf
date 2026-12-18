@@ -254,5 +254,21 @@
     ],
     "status": "web_api_ready",
     "notes": "TeachX/AppX RWA login and course extraction."
+  },
+  {
+    "name": "Vidyagram",
+    "slug": "vidyagram",
+    "adapter": "vidyagram",
+    "base_url": "https://backend.vidyagramar.com",
+    "login_path": "/api/users/login · /api/users/mobile-login",
+    "batches_path": "/api/courses/active",
+    "contents_path": "/api/course-folders/{id} · /api/ebooks/all",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "Dedicated authenticated adapter. Email/mobile + password or runtime bearer token; active catalog, folder traversal and e-books. Verify signed media URLs with a live account."
   }
 ]
