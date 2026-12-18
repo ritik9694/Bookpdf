@@ -226,15 +226,18 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
             mobile_login = username.strip().isdigit()
             endpoint = "/api/users/mobile-login" if mobile_login else "/api/users/login"
             identity = username.strip()
-            body = ({"mobile": identity, "phone": identity, "password": password}
-                    if mobile_login else {"email": identity, "username": identity, "password": password})
+            body = ({"mobile": identity, "mobileNumber": identity, "phone": identity,
+                     "phoneNumber": identity, "username": identity, "password": password}
+                    if mobile_login else {"email": identity, "username": identity,
+                                          "mobile": identity, "password": password})
             data = _json(http.post("https://backend.vidyagramar.com" + endpoint,
                                    json=body, timeout=25), "Vidyagram login")
             auth = _find_token(data)
             if not auth:
                 raise ValueError("Vidyagram login response did not contain an access token.")
             http.headers["Authorization"] = "Bearer " + auth
-            user_id = str(data.get("user", {}).get("_id") or data.get("user", {}).get("id") or "")
+            user = data.get("user") if isinstance(data.get("user"), dict) else {}
+            user_id = str(user.get("_id") or user.get("id") or "")
         row = ProviderSession(slug, "vidyagram", http, user_id, auth, extra={"catalog": []})
         return _store(row)
     if slug in CLASSX or slug in RWA or slug == "samyak-ias":
