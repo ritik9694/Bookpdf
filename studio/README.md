@@ -85,3 +85,8 @@ Select **Universal AppX / TeachX / ClassX**, enter the institute HTTPS API origi
 ### SelectionWay adapter
 
 SelectionWay supports a phone/email + PIN login or a user-supplied JWT. It reads purchased `LiveCourse` entries from `/my-purchases`, then requests the selected `/livecourse/{slug}` profile and `/livecourse-content/{slug}` tree. Direct HLS/video and PDF URLs found in nested folder metadata are deduplicated into the manifest. The adapter uses the two public Opsolve API origins from the reference flow and does not copy any embedded browser credentials. Mocked tests cover PIN payload construction, JWT header setup, purchased-batch filtering and nested URL extraction. A real account smoke test is still required; batches whose media links are delivered only by deeper folder endpoints may need another resolver.
+
+
+### VideoCrypt / Study LAB adapter
+
+Both profiles use the VideoCrypt API family with app IDs selected internally (166 for the generic VideoCrypt profile, 655 for Study LAB). The account owner supplies their own JWT and User ID; credentials remain in the in-memory session. The adapter probes the documented course catalog, master-data and folder-list endpoints, recursively collects direct HLS/MP4/PDF URLs, and does not download media. Some provider responses may be AES-encrypted. No app-private cipher key is embedded; a live account smoke test and encrypted-response schema verification are still required.
