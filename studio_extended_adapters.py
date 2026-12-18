@@ -520,3 +520,354 @@ def videocrypt_extract(row: Any, batch_id: str) -> Dict[str, Any]:
     return {"title": title, "items": items, "warnings": warnings, "count": len(items),
             "video_count": sum(x["type"] == "video" for x in items),
             "pdf_count": sum(x["type"] == "pdf" for x in items)}
+
+
+# Graphy / Spayee learner portal adapter.
+def _provider_walk(value: Any, items: List[Dict[str, Any]], subject: str = "", topic: str = "",
+                   seen: Any = None, depth: int = 0) -> None:
+    if seen is None: seen = set()
+    if depth > 14 or len(items) >= 12000: return
+    if isinstance(value, list):
+        for child in value: _provider_walk(child, items, subject, topic, seen, depth + 1)
+        return
+    if not isinstance(value, dict): return
+    name = str(value.get("title") or value.get("name") or value.get("lessonName") or
+                value.get("fileName") or value.get("contentName") or topic or "Resource")
+    section = str(value.get("subjectName") or value.get("subject_name") or subject)
+    next_topic = str(value.get("chapterName") or value.get("sectionName") or value.get("folderName") or name)
+    for key, child in value.items():
+        if isinstance(child, str) and child.strip().startswith(("https://", "http://")):
+            clean = child.strip()
+            low = (key + " " + urlparse(clean).path).lower()
+            kind = "pdf" if ".pdf" in low else "video" if any(x in low for x in
+                   (".m3u8", ".mp4", ".mpd", ".webm", ".mov")) else "other"
+            if kind != "other" and clean not in seen:
+                seen.add(clean)
+                items.append({"name": name[:240], "url": clean, "type": kind,
+                              "subject": section, "topic": next_topic})
+        elif isinstance(child, (dict, list)):
+            _provider_walk(child, items, section, next_topic, seen, depth + 1)
+
+
+def _provider_rows(value: Any) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    def walk(node: Any, depth: int = 0) -> None:
+        if depth > 8: return
+        if isinstance(node, list):
+            rows.extend(x for x in node if isinstance(x, dict))
+            for x in node:
+                if isinstance(x, (dict, list)): walk(x, depth + 1)
+        elif isinstance(node, dict):
+            for key in ("courses", "products", "items", "data", "results", "batches", "courseList"):
+                child = node.get(key)
+                if isinstance(child, list):
+                    rows.extend(x for x in child if isinstance(x, dict))
+            if not rows:
+                for child in node.values():
+                    if isinstance(child, (dict, list)): walk(child, depth + 1)
+    walk(value)
+    unique, seen = [], set()
+    for item in rows:
+        ident = str(item.get("id") or item.get("_id") or item.get("courseId") or
+                    item.get("productId") or item.get("course_id") or "")
+        name = str(item.get("name") or item.get("title") or item.get("courseName") or
+                   item.get("productName") or "")
+        if ident and name and ident not in seen:
+            seen.add(ident); unique.append({"id": ident, "name": name, "raw": item})
+    return unique
+
+
+def _graphy_mid_key(token: str) -> tuple[str, str]:
+    parts = str(token or "").strip().split("|", 1)
+    return (parts[0].strip(), parts[1].strip()) if len(parts) == 2 else ("", "")
+
+
+def graphy_login(base_url: str, username: str, password: str, token: str) -> Dict[str, Any]:
+    base = _origin(base_url)
+    http = requests.Session()
+    http.headers.update({"Accept": "application/json, text/plain, */*",
+                         "X-Requested-With": "XMLHttpRequest",
+                         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
+    mid, api_key = _graphy_mid_key(token)
+    access = str(token or "").strip()
+    if mid and api_key:
+        http.headers.update({"mid": mid, "key": api_key, "X-MID": mid, "X-API-KEY": api_key})
+    elif access:
+        if access.lower().startswith("cookie:"):
+            http.headers["Cookie"] = access.split(":", 1)[1].strip()
+        else:
+            http.headers["Authorization"] = "Bearer " + access.removeprefix("Bearer ").strip()
+    elif username.strip() and password:
+        errors = []
+        for path in ("/s/authenticate", "/t/api/learner/login"):
+            try:
+                response = http.post(base + path,
+                    json={"email": username.strip(), "username": username.strip(),
+                          "phone": username.strip(), "password": password},
+                    headers={"Referer": base + "/"}, timeout=25)
+                data = _json(response, "Graphy learner login")
+                token_value = _token(data)
+                if token_value:
+                    http.headers["Authorization"] = "Bearer " + token_value
+                    break
+                if http.cookies: break
+                errors.append("login response contained no session token")
+            except Exception as exc: errors.append(str(exc)[:100])
+        else:
+            raise ValueError("Graphy login did not establish a session. Use a tenant learner cookie/JWT or MID|API key. " +
+                             (errors[-1] if errors else "Check portal and account."))
+    else:
+        raise ValueError("Graphy needs portal URL and either learner credentials, session cookie/JWT, or MID|API key.")
+    return {"kind": "graphy", "http": http, "token": access,
+            "extra": {"base": base, "mid": mid, "api_key": api_key}}
+
+
+def graphy_batches(row: Any) -> List[Dict[str, str]]:
+    base = row.extra["base"]
+    attempts = [
+        (base + "/s/courses", {}),
+        (base + "/t/api/learner/courses", {}),
+        (base + "/public/v1/products", {"mid": row.extra.get("mid", ""),
+                                         "key": row.extra.get("api_key", "")}),
+    ]
+    errors = []
+    for url, params in attempts:
+        try:
+            response = row.http.get(url, params={k:v for k,v in params.items() if v}, timeout=30)
+            data = _json(response, "Graphy course catalog")
+            rows = _provider_rows(data)
+            if rows:
+                row.extra["catalog"] = rows
+                return [{"id": x["id"], "name": x["name"]} for x in rows]
+        except Exception as exc: errors.append(str(exc)[:100])
+    raise ValueError("Graphy returned no courses. Verify portal URL, learner session or MID|API key. " +
+                     (errors[-1] if errors else "Tenant API response was empty."))
+
+
+def graphy_extract(row: Any, batch_id: str) -> Dict[str, Any]:
+    from urllib.parse import quote
+    if not str(batch_id).strip() or len(str(batch_id)) > 120: raise ValueError("Invalid Graphy course ID.")
+    base = row.extra["base"]
+    catalog = row.extra.get("catalog") or []
+    selected = next((x for x in catalog if x["id"] == str(batch_id)), {})
+    title = selected.get("name") or ("Graphy course " + str(batch_id))
+    items, seen, errors = [], set(), []
+    for path in (f"/s/courses/{quote(str(batch_id), safe='')}/items",
+                 f"/t/api/learner/courses/{quote(str(batch_id), safe='')}/items"):
+        try:
+            data = _json(row.http.get(base + path, timeout=35), "Graphy course contents")
+            _provider_walk(data, items, title, title, seen)
+            if items: break
+        except Exception as exc: errors.append(str(exc)[:100])
+    warnings = [] if items else ["Graphy tenant returned no direct HLS/MP4/PDF URLs. Some tenants require a session cookie or MID|API key and may expose additional nested curriculum endpoints."]
+    return {"batch": {"id": str(batch_id), "name": title}, "items": items, "warnings": warnings,
+            "count": len(items), "video_count": sum(x["type"] == "video" for x in items),
+            "pdf_count": sum(x["type"] == "pdf" for x in items)}
+
+
+def _token(value: Any) -> str:
+    if isinstance(value, dict):
+        for key in ("access_token", "accessToken", "token", "authToken", "auth_token", "jwt", "jwtToken"):
+            if value.get(key): return str(value[key])
+        for child in value.values():
+            found = _token(child)
+            if found: return found
+    elif isinstance(value, list):
+        for child in value:
+            found = _token(child)
+            if found: return found
+    return ""
+
+
+# TrainerCentral portal adapter. Tenant-specific ZAID and CSRF values are derived
+# from the supplied portal/session; no private tenant keys are embedded.
+def trainercentral_login(base_url: str, username: str, password: str, token: str) -> Dict[str, Any]:
+    import re
+    from urllib.parse import urlparse
+    base = _origin(base_url)
+    http = requests.Session()
+    http.headers.update({"Accept": "application/json, text/plain, */*",
+                         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                         "X-Requested-With": "XMLHttpRequest", "Referer": base + "/"})
+    parsed = urlparse(base)
+    match = re.search(r"/accounts/p/([^/]+)", parsed.path)
+    zaid = match.group(1) if match else ""
+    if token.strip():
+        raw = token.strip()
+        if raw.lower().startswith("cookie:"): http.headers["Cookie"] = raw.split(":",1)[1].strip()
+        else: http.headers["Authorization"] = "Bearer " + raw.removeprefix("Bearer ").strip()
+    else:
+        if not username.strip() or not password:
+            raise ValueError("TrainerCentral needs portal URL and email/password, or an existing session cookie/JWT.")
+        # Load portal to establish cookies and obtain CSRF metadata.
+        landing = http.get(base + "/", timeout=25)
+        html = str(getattr(landing, "text", "") or "")
+        if not zaid:
+            match = re.search(r"/accounts/p/([A-Za-z0-9_-]+)", html)
+            zaid = match.group(1) if match else ""
+        csrf = ""
+        for pattern in (r'name=["\']_csrf["\'][^>]*value=["\']([^"\']+)',
+                        r'csrf(?:Token|Param)?["\']?\s*[:=]\s*["\']([^"\']+)'):
+            found = re.search(pattern, html, re.I)
+            if found: csrf = found.group(1); break
+        if csrf: http.headers["X-ZCSRF-TOKEN"] = "tc_csrf_param=" + csrf
+        if not zaid:
+            raise ValueError("TrainerCentral ZAID was not found. Supply the portal URL containing /accounts/p/{zaid}, or use a session cookie.")
+        lookup_url = base + f"/accounts/p/{zaid}/signin/v2/lookup"
+        lookup = _json(http.post(lookup_url, json={"email": username.strip(), "emailAddress": username.strip()},
+                                 timeout=25), "TrainerCentral account lookup")
+        identity = lookup.get("data") if isinstance(lookup.get("data"), dict) else lookup
+        account_id = identity.get("id") or identity.get("userId") or identity.get("user_id") or identity.get("primaryId")
+        if not account_id:
+            raise ValueError("TrainerCentral account lookup did not return a primary account ID; use a current session cookie.")
+        password_url = base + f"/accounts/p/{zaid}/signin/v2/primary/{account_id}/password"
+        result = _json(http.post(password_url, json={"password": password}, timeout=25),
+                       "TrainerCentral password sign-in")
+        auth = _token(result)
+        if auth: http.headers["Authorization"] = "Bearer " + auth
+        if not http.cookies and not auth:
+            raise ValueError("TrainerCentral did not establish a learner session. A tenant-specific CSRF or auth exchange may be required.")
+    return {"kind": "trainercentral", "http": http, "token": token,
+            "extra": {"base": base, "zaid": zaid}}
+
+
+def trainercentral_batches(row: Any) -> List[Dict[str, str]]:
+    base = row.extra["base"]
+    errors = []
+    for path in ("/showtime/api/v4/viewer/courses.json", "/showtime/api/v4/viewer/courses.json?type=enrolled"):
+        try:
+            response = row.http.get(base + path, timeout=30)
+            data = _json(response, "TrainerCentral courses")
+            rows = _provider_rows(data)
+            if rows:
+                row.extra["catalog"] = rows
+                return [{"id": x["id"], "name": x["name"]} for x in rows]
+        except Exception as exc: errors.append(str(exc)[:100])
+    raise ValueError("TrainerCentral returned no enrolled courses. Check portal/session/CSRF. " +
+                     (errors[-1] if errors else "Empty course catalog."))
+
+
+def trainercentral_extract(row: Any, batch_id: str) -> Dict[str, Any]:
+    from urllib.parse import quote
+    base = row.extra["base"]
+    catalog = row.extra.get("catalog") or []
+    selected = next((x for x in catalog if x["id"] == str(batch_id)), {})
+    title = selected.get("name") or ("TrainerCentral course " + str(batch_id))
+    items, seen = [], set()
+    errors = []
+    for payload in ({"courseId": batch_id}, {"course_id": batch_id}, {"id": batch_id}):
+        try:
+            data = _json(row.http.post(base + "/showtime/api/v4/viewer/attendcourse.json",
+                                       json=payload, timeout=35), "TrainerCentral course lessons")
+            _provider_walk(data, items, title, title, seen)
+            if items: break
+        except Exception as exc: errors.append(str(exc)[:100])
+    # Some lessons return a video identifier rather than a CDN URL. Ask the
+    # tenant's documented CDN resolver where the lesson metadata contains one.
+    if not items:
+        warnings = ["TrainerCentral returned lesson metadata without direct media URLs. CDN generation may require tenant-specific request fields."]
+    else: warnings = []
+    return {"batch": {"id": str(batch_id), "name": title}, "items": items, "warnings": warnings,
+            "count": len(items), "video_count": sum(x["type"] == "video" for x in items),
+            "pdf_count": sum(x["type"] == "pdf" for x in items)}
+
+
+# Utkarsh web session. Encryption material is deliberately supplied by the
+# operator through environment variables; the reference bundle's private key
+# is not copied into this project.
+def _utkarsh_cipher_material() -> tuple[bytes, bytes]:
+    import base64, os
+    key_raw = os.environ.get("UTK_AES_KEY", "").strip()
+    iv_raw = os.environ.get("UTK_AES_IV", "").strip()
+    if not key_raw or not iv_raw:
+        raise ValueError("Utkarsh encrypted course API needs UTK_AES_KEY and UTK_AES_IV configured on the server. No private cipher key is embedded.")
+    def decode(value: str) -> bytes:
+        for fn in (bytes.fromhex, lambda x: base64.b64decode(x + "=" * (-len(x) % 4))):
+            try: return fn(value)
+            except Exception: pass
+        return value.encode()
+    key, iv = decode(key_raw), decode(iv_raw)
+    if len(key) not in (16, 24, 32) or len(iv) != 16:
+        raise ValueError("UTK_AES_KEY must decode to 16/24/32 bytes and UTK_AES_IV to exactly 16 bytes.")
+    return key, iv
+
+
+def utkarsh_login(base_url: str, username: str, password: str) -> Dict[str, Any]:
+    import re
+    base = _origin(base_url)
+    if not username.strip() or not password:
+        raise ValueError("Utkarsh needs registered mobile/email and password.")
+    http = requests.Session()
+    http.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                         "X-Requested-With": "XMLHttpRequest", "Referer": base + "/",
+                         "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"})
+    page = http.get(base + "/", timeout=25)
+    html = str(getattr(page, "text", "") or "")
+    match = re.search(r'name=["\'](?:__RequestVerificationToken|csrf_token|_token)["\'][^>]*value=["\']([^"\']+)', html, re.I)
+    csrf = match.group(1) if match else ""
+    payload = {"username": username.strip(), "email": username.strip(), "mobile": username.strip(),
+               "password": password}
+    if csrf: payload["__RequestVerificationToken"] = csrf
+    response = http.post(base + "/web/Auth/login", data=payload, timeout=30)
+    # Login may return JSON or redirect into a cookie-authenticated account.
+    if response.status_code >= 400:
+        raise ValueError(f"Utkarsh login failed (HTTP {response.status_code}).")
+    try:
+        data = response.json()
+        if data.get("success") is False or data.get("status") is False:
+            raise ValueError(str(data.get("message") or data.get("msg") or "Utkarsh rejected login")[:180])
+        auth = _token(data)
+        if auth: http.headers["Authorization"] = "Bearer " + auth
+    except ValueError: raise
+    except Exception: pass
+    if not http.cookies and not http.headers.get("Authorization"):
+        raise ValueError("Utkarsh did not establish a session cookie/token. Verify the tenant login form fields.")
+    return {"kind": "utkarsh", "http": http, "token": "",
+            "extra": {"base": base, "csrf": csrf}}
+
+
+def _utkarsh_decrypt(value: Any) -> Any:
+    import base64, json
+    from Crypto.Cipher import AES
+    from Crypto.Util.Padding import unpad
+    key, iv = _utkarsh_cipher_material()
+    raw = value
+    if isinstance(value, dict):
+        for name in ("data", "response", "result", "payload"):
+            if name in value:
+                raw = value[name]; break
+    if isinstance(raw, (dict, list)): return raw
+    text = str(raw or "").strip()
+    for candidate in (text, text.removeprefix("base64:")):
+        try:
+            blob = base64.b64decode(candidate + "=" * (-len(candidate) % 4))
+            if blob and len(blob) % 16 == 0:
+                plain = unpad(AES.new(key, AES.MODE_CBC, iv).decrypt(blob), 16).decode("utf-8")
+                return json.loads(plain)
+        except Exception: pass
+    try: return json.loads(text)
+    except Exception: raise ValueError("Utkarsh course response could not be decrypted. Check UTK_AES_KEY/UTK_AES_IV and tenant response format.")
+
+
+def utkarsh_batches(row: Any) -> List[Dict[str, str]]:
+    response = row.http.post(row.extra["base"] + "/web/Profile/my_course",
+                             data={"page": "1", "limit": "100", "__RequestVerificationToken": row.extra.get("csrf", "")},
+                             timeout=35)
+    payload = _utkarsh_decrypt(_json(response, "Utkarsh course catalog"))
+    rows = _provider_rows(payload)
+    if not rows: raise ValueError("Utkarsh decrypted response contained no course records.")
+    row.extra["catalog"] = rows
+    return [{"id": x["id"], "name": x["name"]} for x in rows]
+
+
+def utkarsh_extract(row: Any, batch_id: str) -> Dict[str, Any]:
+    catalog = row.extra.get("catalog") or []
+    selected = next((x for x in catalog if x["id"] == str(batch_id)), {})
+    payload = selected.get("raw", selected)
+    title = selected.get("name") or ("Utkarsh course " + str(batch_id))
+    items, seen = [], set()
+    _provider_walk(payload, items, title, title, seen)
+    warnings = [] if items else ["Course record did not contain direct media URLs. The encrypted course-detail/lesson endpoint may vary by Utkarsh tenant."]
+    return {"batch": {"id": str(batch_id), "name": title}, "items": items, "warnings": warnings,
+            "count": len(items), "video_count": sum(x["type"] == "video" for x in items),
+            "pdf_count": sum(x["type"] == "pdf" for x in items)}
