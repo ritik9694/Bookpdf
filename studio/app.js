@@ -81,8 +81,10 @@ function renderWebProviderOptions(){
 }
 function webProviderFields(){
  const slug=$("#webProvider").value, p=providers.find(x=>x.slug===slug), mode=p?.auth_mode||"login_token";
- $("#webBaseWrap").hidden=slug!=="appx-universal";
- $("#appxTokenFileWrap").hidden=slug!=="appx-universal";
+ const appx=slug==="appx-universal"||slug==="parmar-academy";
+ $("#webBaseWrap").hidden=!appx;
+ $("#appxTokenFileWrap").hidden=!appx;
+ if(appx) $("#webBaseUrl").value=p?.base_url||"";
  const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
  $("#webTokenWrap").hidden=!(tokenOnly||appx);
  $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
@@ -107,11 +109,11 @@ $("#webLogin").onclick=async()=>{
  const cfg=providers.find(x=>x.slug===slug), mode=cfg?.auth_mode||"login_token";
  const needsToken=webTokenOnly.has(slug)||mode==="bearer"||mode==="header";
  const needsCredentials=!needsToken&&mode!=="none";
- if(needsCredentials&&(!username||(!password&&!(slug==="appx-universal"&&(token||username.includes("*")))))){webStatus("Enter ID*Password or an AppX access token.");return}
+ if(needsCredentials&&(!username||(!password&&!((slug==="appx-universal"||slug==="parmar-academy")&&(token||username.includes("*")))))){webStatus("Enter ID*Password or an AppX access token.");return}
  if(needsToken&&!token){webStatus("Paste the provider access token.");return}
  $("#webLogin").disabled=true;webStatus("Connecting securely…");
  try{
-  const base_url=slug==="appx-universal"?$("#webBaseUrl").value.trim():"";
+  const base_url=(slug==="appx-universal"||slug==="parmar-academy")?$("#webBaseUrl").value.trim():"";
   const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token,base_url});
   webSessionId=d.session_id;$("#webPassword").value="";$("#webToken").value="";
   const b=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/batches",{session_id:webSessionId});
@@ -154,7 +156,7 @@ if(appxTokenFile) appxTokenFile.onchange=async e=>{
  try{const raw=await file.text();if(file.name.toLowerCase().endsWith(".json")){const d=JSON.parse(raw);tokens=(Array.isArray(d)?d:(d.tokens||d.items||[])).map(x=>typeof x==="string"?x:(x.token||x.auth||"")).filter(Boolean)}else tokens=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)}
  catch(err){webStatus("Token file error: "+err.message);e.target.value="";return}
  let valid=0,failed=0;webStatus("Checking "+tokens.length+" token(s) against this host…");
- for(const candidate of tokens){try{const s=await webRequest("/api/adapters/appx-universal/login",{token:candidate,base_url:host});const b=await webRequest("/api/adapters/appx-universal/batches",{session_id:s.session_id});if((b.batches||[]).length)valid++;else failed++;await webRequest("/api/adapters/appx-universal/logout",{session_id:s.session_id})}catch(err){failed++}}
+ for(const candidate of tokens){try{const s=await webRequest("/api/adapters/"+encodeURIComponent($("#webProvider").value)+"/login",{token:candidate,base_url:host});const b=await webRequest("/api/adapters/"+encodeURIComponent($("#webProvider").value)+"/batches",{session_id:s.session_id});if((b.batches||[]).length)valid++;else failed++;await webRequest("/api/adapters/"+encodeURIComponent($("#webProvider").value)+"/logout",{session_id:s.session_id})}catch(err){failed++}}
  webStatus("Multi-token check complete · "+valid+" valid with batches · "+failed+" failed/empty. Tokens were not saved.");e.target.value="";
 };
 
