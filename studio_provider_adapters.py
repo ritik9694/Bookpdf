@@ -593,12 +593,27 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         if not items:
             warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
     if row.kind == "appx_universal":
-        base=row.extra["base"]
+        base = row.extra["base"]
         try:
-            detail=_json(row.http.get(base+"/get/course_by_id",params={"id":batch_id},timeout=25),"Batch detail").get("data") or []
-            if isinstance(detail,list) and detail: title=str(detail[0].get("course_name") or detail[0].get("name") or title)
-        except Exception: pass
-        subjects_by_id = {}
+            detail = _json(row.http.get(base + "/get/course_by_id",
+                                        params={"id": batch_id}, timeout=25),
+                           "Batch detail").get("data") or []
+            if isinstance(detail, list) and detail:
+                title = str(detail[0].get("course_name") or detail[0].get("courseName") or
+                             detail[0].get("name") or title)
+        except Exception as exc:
+            warnings.append("Batch detail unavailable: " + str(exc)[:120])
+
+        config = row.extra.get("provider_config") or {}
+        configured_concepts = config.get("concept_ids") or []
+        if isinstance(configured_concepts, str):
+            configured_concepts = [x.strip() for x in configured_concepts.split(",") if x.strip()]
+        if not configured_concepts:
+            configured_concepts = (["4"] if row.slug == "mission-institute" else
+                                   ["1", "4"] if row.slug == "appx-universal" else ["1"])
+        fallback_concepts = list(dict.fromkeys(str(x) for x in configured_concepts if str(x)))
+
+        subjects_by_id: Dict[str, Dict[str, Any]] = {}
         subject_errors = []
         for folder_mode in ("0", "1", ""):
             params = {"courseid": batch_id}
@@ -608,19 +623,25 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 payload = _json(row.http.get(base + "/get/allsubjectfrmlivecourseclass",
                                              params=params, timeout=25), "Subject list")
                 for subject in _find_array(payload):
-                    if isinstance(subject, dict):
-                        ident = str(subject.get("subjectid") or subject.get("subject_id") or subject.get("id") or "")
-                        if ident:
-                            subjects_by_id.setdefault(ident, subject)
+                    if not isinstance(subject, dict):
+                        continue
+                    ident = str(_appx_value(subject, "subjectid", "subject_id", "subjectId", "id"))
+                    if ident:
+                        subjects_by_id.setdefault(ident, subject)
             except Exception as exc:
                 subject_errors.append(str(exc)[:100])
         subjects = list(subjects_by_id.values())
-        if not subjects and subject_errors:
-            warnings.append("Subject listing failed in folder-wise modes 0/1: " + subject_errors[-1])
+        if not subjects:
+            warnings.append("No subjects returned by this AppX host." +
+                            ((" " + subject_errors[-1]) if subject_errors else ""))
+
+        seen_urls = set()
+        decode_failures = 0
         for sub in subjects:
-            sid=str(sub.get("subjectid") or sub.get("subject_id") or sub.get("id") or "")
-            if not sid: continue
-            topics_by_id = {}
+            sid = str(_appx_value(sub, "subjectid", "subject_id", "subjectId", "id"))
+            if not sid:
+                continue
+            topics_by_id: Dict[str, Dict[str, Any]] = {}
             topic_errors = []
             for folder_mode in ("0", "1", ""):
                 topic_params = {"courseid": batch_id, "subjectid": sid}
@@ -630,55 +651,57 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     payload = _json(row.http.get(base + "/get/alltopicfrmlivecourseclass",
                                                  params=topic_params, timeout=25), "Topic list")
                     for topic in _find_array(payload):
-                        if isinstance(topic, dict):
-                            ident = str(topic.get("topicid") or topic.get("topic_id") or topic.get("id") or "")
-                            if ident:
-                                topics_by_id.setdefault(ident, topic)
+                        if not isinstance(topic, dict):
+                            continue
+                        ident = str(_appx_value(topic, "topicid", "topic_id", "topicId", "id"))
+                        if ident:
+                            topics_by_id.setdefault(ident, topic)
                 except Exception as exc:
                     topic_errors.append(str(exc)[:100])
             topics = list(topics_by_id.values())
             if not topics and topic_errors:
                 warnings.append("Topic listing failed for subject {}: {}".format(sid, topic_errors[-1]))
+
             for topic in topics:
-                tid=str(topic.get("topicid") or topic.get("topic_id") or topic.get("id") or "")
-                if not tid: continue
-                # AppX courses are concept-scoped. Fetch the topic's actual concept
-                # IDs instead of assuming every topic uses conceptid=1.
-                try:
-                    concept_payload=_json(row.http.get(
-                        base+"/get/allconceptfrmlivecourseclass",
-                        params={"courseid":batch_id,"subjectid":sid,"topicid":tid,"start":"-1"},
-                        timeout=25
-                    ),"Concept list")
-                    concepts=_find_array(concept_payload)
-                except Exception as exc:
-                    warnings.append("Skipped topic {} ({}): concept list failed: {}".format(
-                        tid, str(topic.get("topic_name") or topic.get("name") or "topic")[:60], str(exc)[:120]))
+                tid = str(_appx_value(topic, "topicid", "topic_id", "topicId", "id"))
+                if not tid:
                     continue
-                concept_ids=[]
-                for concept in concepts:
-                    if isinstance(concept,dict):
-                        cid=str(concept.get("conceptid") or concept.get("concept_id") or concept.get("id") or "")
+                concept_ids = []
+                concept_error = ""
+                try:
+                    concept_payload = _json(row.http.get(
+                        base + "/get/allconceptfrmlivecourseclass",
+                        params={"courseid": batch_id, "subjectid": sid, "topicid": tid, "start": "-1"},
+                        timeout=25
+                    ), "Concept list")
+                    for concept in _find_array(concept_payload):
+                        if isinstance(concept, dict):
+                            cid = str(_appx_value(concept, "conceptid", "concept_id", "conceptId", "id"))
+                        else:
+                            cid = str(concept or "") if isinstance(concept, (str, int)) else ""
                         if cid and cid not in concept_ids:
                             concept_ids.append(cid)
+                except Exception as exc:
+                    concept_error = str(exc)[:120]
+
                 if not concept_ids:
-                    warnings.append("Skipped topic {}: provider returned no concept IDs.".format(tid))
-                    continue
+                    # Older AppX tenants use fixed concept IDs and may not expose
+                    # the all-concepts endpoint at all.
+                    concept_ids = fallback_concepts[:]
+                    if concept_error:
+                        warnings.append("Topic {} concept lookup unavailable; tried legacy IDs {}.".format(
+                            tid, ",".join(concept_ids)))
+
+                content_by_signature: Dict[str, Dict[str, Any]] = {}
+                content_errors = []
                 for cid in concept_ids:
-                    content_by_signature = {}
-                    content_errors = []
-                    # folder_wise_course=0 is the flat course tree; =1 is the
-                    # folder-oriented tree. Some AppX hosts ignore this flag,
-                    # so merge by stable resource identity/URL to avoid doubles.
-                    for folder_mode in ("0", "1"):
+                    for folder_mode in ("0", "1", ""):
                         mode_params = {
-                            "courseid": batch_id,
-                            "subjectid": sid,
-                            "topicid": tid,
-                            "conceptid": cid,
-                            "start": "-1",
-                            "folder_wise_course": folder_mode,
+                            "courseid": batch_id, "subjectid": sid, "topicid": tid,
+                            "conceptid": cid, "start": "-1",
                         }
+                        if folder_mode:
+                            mode_params["folder_wise_course"] = folder_mode
                         try:
                             payload = _json(row.http.get(
                                 base + "/get/livecourseclassbycoursesubtopconceptapiv3",
@@ -687,31 +710,50 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                             for resource in _find_array(payload):
                                 if not isinstance(resource, dict):
                                     continue
-                                signature = str(resource.get("id") or resource.get("class_id") or
-                                                resource.get("Title") or resource.get("title") or "") + "|" + str(
-                                                resource.get("download_link") or resource.get("pdf_link") or
-                                                resource.get("embed_url") or resource.get("video_url") or "")
+                                name = _appx_value(resource, "Title", "title", "name", "class_name")
+                                video_raw = _appx_value(resource, "download_link", "downloadLink",
+                                                        "embed_url", "embedUrl", "video_url", "videoUrl")
+                                pdf_raw = _appx_value(resource, "pdf_link", "pdfLink",
+                                                      "file_url", "fileUrl", "document_url")
+                                signature = str(_appx_value(resource, "id", "class_id", "classId") or name) + "|" + str(video_raw) + "|" + str(pdf_raw)
                                 content_by_signature.setdefault(signature, resource)
                         except Exception as exc:
                             content_errors.append(str(exc)[:120])
-                    if not content_by_signature and content_errors:
-                        warnings.append("Skipped concept {} in topic {}: {}".format(
-                            cid, tid, content_errors[-1]))
-                        continue
-                    seen_urls = set()
-                    for resource in content_by_signature.values():
-                        name = resource.get("Title") or resource.get("title") or "Untitled"
-                        video_url = _decrypt_appx(resource.get("download_link") or
-                                                  resource.get("embed_url") or resource.get("video_url"))
-                        pdf_url = _decrypt_appx(resource.get("pdf_link") or resource.get("file_url"))
-                        for link, kind in ((video_url, "video"), (pdf_url, "pdf")):
-                            if link and link not in seen_urls:
-                                seen_urls.add(link)
-                                _item(items, name, link, kind,
-                                      subject=sub.get("subject_name") or sub.get("name", ""),
-                                      topic=topic.get("topic_name") or topic.get("name", ""))
-                        if len(items)>=MAX_ITEMS: warnings.append("Stopped at the 12,000-resource safety limit."); return {"batch":{"id":batch_id,"name":title},"items":items,"warnings":warnings}
-        if not items: warnings.append("No direct media URLs found. Folder-wise/app-only payloads may need an institute-specific mapping.")
+
+                if not content_by_signature and content_errors:
+                    warnings.append("Skipped topic {}: {}".format(tid, content_errors[-1]))
+                    continue
+
+                for resource in content_by_signature.values():
+                    name = _appx_value(resource, "Title", "title", "name", "class_name") or "Untitled"
+                    fields = (
+                        (_appx_value(resource, "download_link", "downloadLink", "embed_url",
+                                     "embedUrl", "video_url", "videoUrl"), "video"),
+                        (_appx_value(resource, "pdf_link", "pdfLink", "file_url", "fileUrl",
+                                     "document_url"), "pdf"),
+                    )
+                    for raw_link, kind in fields:
+                        if not raw_link:
+                            continue
+                        link = _decrypt_appx(raw_link)
+                        if not link:
+                            decode_failures += 1
+                            continue
+                        if link in seen_urls:
+                            continue
+                        seen_urls.add(link)
+                        _item(items, name, link, kind,
+                              subject=_appx_value(sub, "subject_name", "subjectName", "name"),
+                              topic=_appx_value(topic, "topic_name", "topicName", "name"))
+                    if len(items) >= MAX_ITEMS:
+                        warnings.append("Stopped at the 12,000-resource safety limit.")
+                        return {"batch": {"id": batch_id, "name": title},
+                                "items": items, "warnings": warnings}
+
+        if decode_failures:
+            warnings.append("{} encrypted media field(s) could not be decoded or were not direct HTTP(S) URLs.".format(decode_failures))
+        if not items:
+            warnings.append("No direct media URLs found. Check this institute's concept IDs, folder mode and account access.")
     if row.kind in ("classx", "appx", "samyak"):
         base = row.extra["base"]
         detail = _json(row.http.get(base + "/get/course_by_id", params={"id": batch_id}, timeout=25),
