@@ -56,7 +56,6 @@ class ProviderIn(BaseModel):
     slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z0-9][a-z0-9-]*$")
     adapter: str = Field(pattern=r"^(appx|classplus|classx|custom_rest|manual)$")
     base_url: str = Field(default="", max_length=300)
-    user_id: str = Field(default="", max_length=120)
     login_path: str = Field(default="", max_length=200)
     batches_path: str = Field(default="", max_length=200)
     contents_path: str = Field(default="", max_length=200)
@@ -238,6 +237,7 @@ class ProviderLoginIn(BaseModel):
     password: str = Field(default="", max_length=256)
     token: str = Field(default="", max_length=4096)
     base_url: str = Field(default="", max_length=300)
+    user_id: str = Field(default="", max_length=120)
 
 
 class ProviderSessionIn(BaseModel):
