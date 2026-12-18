@@ -183,3 +183,33 @@ class VideoCryptAdapterTests(unittest.TestCase):
                 self.assertEqual(result["count"], 2)
                 self.assertEqual({x["type"] for x in result["items"]}, {"video", "pdf"})
                 self.assertEqual(fake.headers["Userid"], "12345")
+
+
+class GraphyAdapterTests(unittest.TestCase):
+    def test_graphy_mid_key_catalog_and_manifest(self):
+        class Fake:
+            headers = {}
+            def __init__(self): self.calls=[]
+            def get(self,url,params=None,timeout=None):
+                self.calls.append(url)
+                if url.endswith("/s/courses"): return FakeResponse({"data":{"courses":[{"id":8,"title":"Graphy Demo"}]}})
+                if url.endswith("/s/courses/8/items"): return FakeResponse({"data":[{"title":"Lesson","video_url":"https://cdn.example.in/a.m3u8"},{"title":"Notes","pdf_url":"https://cdn.example.in/a.pdf"}]})
+                raise AssertionError(url)
+        fake=Fake()
+        with patch.object(studio_extended_adapters.requests,"Session",lambda:fake):
+            result=studio_extended_adapters.graphy_login("https://demo.graphy.com","","","tenant|key")
+            row=type("Row",(),{"http":fake,"extra":result["extra"]})()
+            self.assertEqual(studio_extended_adapters.graphy_batches(row)[0]["id"],"8")
+            extracted=studio_extended_adapters.graphy_extract(row,"8")
+            self.assertEqual(extracted["count"],2)
+
+
+class UtkarshCipherTests(unittest.TestCase):
+    def test_utkarsh_decrypts_configured_aes_payload(self):
+        import os, base64, json
+        from Crypto.Cipher import AES
+        from Crypto.Util.Padding import pad
+        key=b"0123456789abcdef"; iv=b"abcdef0123456789"
+        raw=base64.b64encode(AES.new(key,AES.MODE_CBC,iv).encrypt(pad(json.dumps({"courses":[{"id":1,"name":"Course"}]}).encode(),16))).decode()
+        with patch.dict(os.environ,{"UTK_AES_KEY":key.hex(),"UTK_AES_IV":iv.hex()}):
+            self.assertEqual(studio_extended_adapters._utkarsh_decrypt(raw)["courses"][0]["id"],1)
