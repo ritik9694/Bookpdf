@@ -90,3 +90,12 @@ SelectionWay supports a phone/email + PIN login or a user-supplied JWT. It reads
 ### VideoCrypt / Study LAB adapter
 
 Both profiles use the VideoCrypt API family with app IDs selected internally (166 for the generic VideoCrypt profile, 655 for Study LAB). The account owner supplies their own JWT and User ID; credentials remain in the in-memory session. The adapter probes the documented course catalog, master-data and folder-list endpoints, recursively collects direct HLS/MP4/PDF URLs, and does not download media. Some provider responses may be AES-encrypted. No app-private cipher key is embedded; a live account smoke test and encrypted-response schema verification are still required.
+
+
+### Graphy / Spayee, TrainerCentral and Utkarsh
+
+- **Graphy / Spayee** accepts an HTTPS tenant portal plus learner email/password, an existing session cookie/JWT, or a tenant-supplied `MID|API key`. It probes the learner course catalog and nested course-items endpoints. Graphy tenant deployments vary; a live account smoke test may require endpoint/body adjustments.
+- **Zoho TrainerCentral** accepts an HTTPS portal URL plus email/password or an existing session cookie/JWT. It derives the ZAID from the portal path, attempts the IAM lookup/password flow, lists viewer courses and traverses attend-course metadata. Tenant-specific CSRF and CDN URL generation fields may still need verification.
+- **Utkarsh / E-Utkarsh** uses a CSRF/session login and encrypted course catalog parser. Configure `UTK_AES_KEY` and `UTK_AES_IV` as server environment variables using the provider-authorized values; the reference bundle's embedded cipher material is intentionally not copied. No decryption will occur until these are configured.
+
+All three are implemented as dedicated adapters and appear in the live selector. CI/mock tests validate parsing and request flow only; do not treat that as proof of successful live login or playable links. Chandra remains on its existing dedicated adapter and still requires `CHANDRA_APP_AUTH`.
