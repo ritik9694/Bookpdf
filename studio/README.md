@@ -65,3 +65,7 @@ export AUTH_USERS=...
 export STUDIO_ADMIN_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 python run_services.py
 ```
+
+
+### Universal AppX / TeachX / ClassX
+Select **Universal AppX / TeachX / ClassX**, enter the institute HTTPS API origin, then sign in with ID/password or a bearer token. The adapter uses AppX headers, tries `/post/userLogin` and `/post/login`, lists batches from `/get/mycoursev2` or `/get/mycourse`, traverses subjects/topics, and applies the AppX AES-128-CBC URL decoder. Host-specific folder-wise payloads may still require a custom mapping. The upstream directory's claimed institute counts are not independently verified here; live compatibility must be smoke-tested per institute.
