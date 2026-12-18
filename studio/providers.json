@@ -220,8 +220,8 @@
       "video",
       "pdf"
     ],
-    "status": "web_api_ready",
-    "notes": "Existing handler referenced by existing bot workflow; confirm plugin module on deployment. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
+    "status": "configuration_only",
+    "notes": "Chandra chapter/video extraction adapter added; set CHANDRA_APP_AUTH on the server before use."
   },
   {
     "name": "The Last Exam",
