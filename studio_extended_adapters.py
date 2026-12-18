@@ -164,7 +164,6 @@ def extract(row: Any, batch_id: str) -> Dict[str, Any]:
                         kind = "pdf" if name.lower().endswith(".pdf") or ".pdf" in url.lower() else "video"
                         items.append({"name": name[:240], "url": link, "type": kind,
                                       "subject": section_name, "topic": module_name})
-                _walk(module, items, module_name, row.token)
         if not items:
             warnings.append("Moodle returned no direct file URLs for this course; some activities may require browser-session access.")
     elif row.kind == "extended_kgs":
