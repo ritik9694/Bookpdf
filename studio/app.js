@@ -68,6 +68,68 @@ $("#mgLogout").onclick=async()=>{
  $("#mgLogout").disabled=true;$("#mgExtract").disabled=true;mgStatus("Signed out. Server-side session cleared.");
 };
 
+
+/* Unified web provider adapter workbench */
+let webSessionId="";
+const webTokenOnly=new Set(["physics-wallah","khan-gs","classplus"]);
+function webStatus(s){$("#webSessionStatus").textContent=s}
+function webProviderFields(){
+ const slug=$("#webProvider").value, tokenOnly=webTokenOnly.has(slug);
+ $("#webTokenWrap").hidden=!tokenOnly;
+ $("#webUsernameWrap").hidden=slug==="classplus";
+ $("#webPasswordWrap").hidden=tokenOnly;
+ $("#webToken").placeholder=slug==="classplus"?"Classplus x-access-token": "Existing bearer/access token";
+}
+async function webRequest(path,body){
+ const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok)throw Error(d.detail||"Provider request failed ("+r.status+")");
+ return d;
+}
+$("#webProvider").onchange=()=>{
+ if(webSessionId){webStatus("Sign out before switching provider.");return}
+ webProviderFields();
+};
+webProviderFields();
+$("#webLogin").onclick=async()=>{
+ const slug=$("#webProvider").value,username=$("#webUsername").value.trim(),
+       password=$("#webPassword").value,token=$("#webToken").value.trim();
+ if(!webTokenOnly.has(slug)&&(!username||!password)){webStatus("Enter your account login details.");return}
+ if(webTokenOnly.has(slug)&&!token){webStatus("Paste the provider access token.");return}
+ $("#webLogin").disabled=true;webStatus("Connecting securely…");
+ try{
+  const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token});
+  webSessionId=d.session_id;$("#webPassword").value="";$("#webToken").value="";
+  const b=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/batches",{session_id:webSessionId});
+  $("#webBatch").innerHTML='<option value="">Select a batch…</option>'+(b.batches||[]).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.id)+'</option>').join("");
+  $("#webBatch").disabled=false;$("#webLogout").disabled=false;$("#webExtract").disabled=false;
+  $("#webProvider").disabled=true;webStatus("Connected · "+(b.batches||[]).length+" batch(es) loaded. Session expires after 30 minutes idle.");
+ }catch(e){if(webSessionId){try{await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/logout",{session_id:webSessionId})}catch(ignore){}}
+  webSessionId="";$("#webBatch").innerHTML='<option value="">Sign in first</option>';$("#webBatch").disabled=true;
+  $("#webLogout").disabled=true;$("#webExtract").disabled=true;webStatus("Connection failed: "+e.message)}
+ finally{$("#webLogin").disabled=false}
+};
+$("#webExtract").onclick=async()=>{
+ const slug=$("#webProvider").value,batchId=$("#webBatch").value;
+ if(!webSessionId||!batchId){$("#webExtractStatus").textContent="Sign in and select a batch first.";return}
+ $("#webExtract").disabled=true;$("#webExtractStatus").textContent="Extracting subjects, topics and resource links…";
+ try{
+  const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/extract",{session_id:webSessionId,batch_id:batchId});
+  const got=(d.items||[]).map(x=>({name:x.name,url:x.url,type:x.type,subject:x.subject,topic:x.topic}));
+  items=items.concat(got);$("#batchName").value=d.batch?.name||"Imported Batch";$("#batchId").value=batchId;
+  update();view("batch");
+  $("#webExtractStatus").textContent="Imported "+got.length+" links. "+((d.warnings||[]).length?(d.warnings||[]).length+" warning(s): "+d.warnings.slice(0,3).join(" · "):"No extraction warnings.");
+ }catch(e){$("#webExtractStatus").textContent="Extraction failed: "+e.message}
+ finally{$("#webExtract").disabled=false}
+};
+$("#webLogout").onclick=async()=>{
+ const slug=$("#webProvider").value;
+ if(webSessionId){try{await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/logout",{session_id:webSessionId})}catch(e){}}
+ webSessionId="";$("#webBatch").innerHTML='<option value="">Sign in first</option>';$("#webBatch").disabled=true;
+ $("#webLogout").disabled=true;$("#webExtract").disabled=true;$("#webProvider").disabled=false;
+ webStatus("Signed out. Temporary server session cleared.");
+};
+
 loadProviders();update();
 
 
