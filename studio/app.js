@@ -2,7 +2,7 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 let items=[],providers=[];
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const typ=u=>{const s=String(u).toLowerCase().split("?")[0];return s.includes(".pdf")||s.includes("pdf")?"pdf":(/\.m3u8|\.mp4|\.mpd|\/videos\//.test(s)?"video":"other")};
-function update(){const v=items.filter(x=>x.type==="video").length,p=items.filter(x=>x.type==="pdf").length;
+function update(){const tgCount=$("#tgQueueCount");if(tgCount)tgCount.textContent=items.length+" ITEMS";const tgPublish=$("#tgPublish");if(tgPublish)tgPublish.disabled=items.length===0;const v=items.filter(x=>x.type==="video").length,p=items.filter(x=>x.type==="pdf").length;
  $("#total").textContent=items.length;$("#videos").textContent=v;$("#pdfs").textContent=p;$("#others").textContent=items.length-v-p;$("#count").textContent=items.length+" ITEMS";
  const f=$("#filter").value,q=$("#search").value.toLowerCase(),a=items.map((x,i)=>({...x,i})).filter(x=>(f==="all"||x.type===f)&&(x.name+" "+x.url).toLowerCase().includes(q));
  $("#shown").textContent=a.length+" shown / "+items.length+" total";
@@ -69,3 +69,62 @@ $("#mgLogout").onclick=async()=>{
 };
 
 loadProviders();update();
+
+
+// Telegram channel publishing controls
+let tgJobId = "", tgPoll = null, tgChecked = false;
+const tgHeaders = () => ({ "Content-Type": "application/json", "Authorization": "Bearer " + $("#tgAdminToken").value.trim() });
+async function tgRequest(path, options = {}) {
+ const r = await fetch(path, { ...options, headers: { ...tgHeaders(), ...(options.headers || {}) } });
+ const d = await r.json().catch(() => ({}));
+ if (!r.ok) throw Error(d.detail || "Telegram API request failed (" + r.status + ")");
+ return d;
+}
+function tgSetConnected(ok, message) {
+ tgChecked = ok; $("#tgConnection").textContent = ok ? "CHANNEL READY" : "NOT READY";
+ $("#tgConnection").className = "pill " + (ok ? "success" : "warn");
+ $("#tgCheckResult").textContent = message;
+ $("#tgPublish").disabled = !ok || items.length === 0;
+}
+$("#tgCheck").onclick = async () => {
+ const channel = $("#tgChannel").value.trim(), token = $("#tgAdminToken").value.trim();
+ if (!token || !channel) { tgSetConnected(false, "Enter the Studio admin token and target channel."); return; }
+ $("#tgCheck").disabled = true; $("#tgCheckResult").textContent = "Checking bot identity and channel permissions…";
+ try {
+  const d = await tgRequest("/api/telegram/check", { method: "POST", body: JSON.stringify({ channel }) });
+  const ok = !!d.can_post;
+  tgSetConnected(ok, "Bot " + d.bot + " · Channel: " + d.channel + " · Permission: " + d.status + (ok ? " · Ready to publish." : " · Make the bot an admin with post permission."));
+ } catch (e) { tgSetConnected(false, e.message); }
+ finally { $("#tgCheck").disabled = false; }
+};
+function tgRenderJob(d) {
+ const pct = d.total ? Math.round((d.processed / d.total) * 100) : 0;
+ $("#tgProgressBar").style.width = pct + "%";
+ $("#tgProgressText").textContent = d.state.toUpperCase() + " · " + d.processed + "/" + d.total + " processed · " + d.sent + " sent · " + d.failed + " failed";
+ $("#tgPublishSummary").innerHTML = "<b>" + esc(d.channel) + "</b><br>Videos: " + d.video + " · PDFs: " + d.document + " · Link posts: " + d.link_posts + "<br>" + (d.errors || []).slice(0, 12).map(x => esc(x.name) + ": " + esc(x.error)).join("<br>");
+ const active = ["queued", "running", "paused", "cancelling"].includes(d.state);
+ $("#tgPause").disabled = !active || d.state === "paused"; $("#tgResume").disabled = !active || d.state !== "paused";
+ $("#tgCancel").disabled = !active; $("#tgPublish").disabled = active || !tgChecked || items.length === 0;
+ if (!active && tgPoll) { clearInterval(tgPoll); tgPoll = null; }
+}
+async function tgRefresh() {
+ if (!tgJobId) return;
+ try { tgRenderJob(await tgRequest("/api/telegram/jobs/" + encodeURIComponent(tgJobId))); }
+ catch (e) { $("#tgProgressText").textContent = "Status check failed: " + e.message; if (tgPoll) clearInterval(tgPoll); tgPoll = null; }
+}
+$("#tgPublish").onclick = async () => {
+ if (!tgChecked || !items.length) return;
+ if (!confirm("Publish " + items.length + " resources to " + $("#tgChannel").value.trim() + "? This will send real channel posts.")) return;
+ $("#tgPublish").disabled = true; $("#tgProgressText").textContent = "Creating publishing queue…";
+ try {
+  const d = await tgRequest("/api/telegram/publish", { method: "POST", body: JSON.stringify({ channel: $("#tgChannel").value.trim(), batch_name: $("#tgBatchCaption").value.trim() || $("#batchName").value.trim() || "Bookpdf Batch", items }) });
+  tgJobId = d.job_id; tgRenderJob(d); if (tgPoll) clearInterval(tgPoll); tgPoll = setInterval(tgRefresh, 2000); tgRefresh();
+ } catch (e) { $("#tgProgressText").textContent = "Could not start: " + e.message; $("#tgPublish").disabled = false; }
+};
+async function tgControl(action, body) {
+ try { const d = await tgRequest("/api/telegram/jobs/" + encodeURIComponent(tgJobId) + "/" + action, { method: "POST", body: JSON.stringify(body || {}) }); tgRenderJob(d); }
+ catch (e) { $("#tgProgressText").textContent = e.message; }
+}
+$("#tgPause").onclick = () => tgControl("pause", { paused: true });
+$("#tgResume").onclick = () => tgControl("pause", { paused: false });
+$("#tgCancel").onclick = () => { if (confirm("Cancel remaining items in this queue?")) tgControl("cancel"); };
