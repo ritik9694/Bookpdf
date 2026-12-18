@@ -139,3 +139,47 @@ class SelectionWayAdapterTests(unittest.TestCase):
             self.assertEqual(fake.calls[0][1], {"phone_number": "9876543210", "pin": "1234"})
 
 
+
+
+class VideoCryptSession:
+    def __init__(self):
+        self.headers = {}
+        self.calls = []
+    def get(self, url, params=None, timeout=None):
+        self.calls.append((url, params))
+        if url.endswith("/course/get_courses"):
+            return FakeResponse({"data": {"courses": [
+                {"course_id": 77, "course_name": "VC Demo Batch"}
+            ]}})
+        raise AssertionError(url)
+    def post(self, url, json=None, timeout=None):
+        self.calls.append((url, json))
+        if url.endswith("/course/get_master_data"):
+            return FakeResponse({"data": {"subjects": [{
+                "subject_name": "Maths", "chapters": [{
+                    "name": "Algebra", "videos": [
+                        {"title": "Lecture 1", "video_url": "https://cdn.example.in/vc.m3u8"},
+                        {"title": "Notes", "pdf_url": "https://cdn.example.in/vc.pdf"}
+                    ]
+                }]
+            }]}})
+        if url.endswith("/content/get_folder_list"):
+            return FakeResponse({"data": []})
+        raise AssertionError(url)
+
+
+class VideoCryptAdapterTests(unittest.TestCase):
+    def test_login_catalog_and_manifest_for_both_app_ids(self):
+        fake = VideoCryptSession()
+        with patch.object(studio_extended_adapters.requests, "Session", lambda: fake):
+            for slug, app_id in (("videocrypt", "166"), ("studylab", "655")):
+                login = studio_extended_adapters.videocrypt_login(slug, "user.jwt.token", "12345")
+                self.assertEqual(login["extra"]["app_id"], app_id)
+                row = type("Row", (), {"http": fake, "token": login["token"],
+                    "user_id": login["user_id"], "extra": login["extra"]})()
+                batches = studio_extended_adapters.videocrypt_batches(row)
+                self.assertEqual(batches[0]["id"], "77")
+                result = studio_extended_adapters.videocrypt_extract(row, "77")
+                self.assertEqual(result["count"], 2)
+                self.assertEqual({x["type"] for x in result["items"]}, {"video", "pdf"})
+                self.assertEqual(fake.headers["Userid"], "12345")
