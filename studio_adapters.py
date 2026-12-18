@@ -34,14 +34,14 @@ def decode_mgconcept(value: str) -> str:
 class MGSession:
     user_id: str
     token: str
-    http: requests.Session
+    http: Any
     expires_at: float
 
 
 _sessions: Dict[str, MGSession] = {}
 
 
-def _json_response(response: requests.Response, step: str) -> Dict[str, Any]:
+def _json_response(response: Any, step: str) -> Dict[str, Any]:
     if response.status_code != 200:
         raise ValueError("{} failed (HTTP {})".format(step, response.status_code))
     try:
