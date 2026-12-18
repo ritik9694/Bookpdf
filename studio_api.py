@@ -12,7 +12,7 @@ from typing import Any
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
 from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
@@ -57,7 +57,14 @@ class ProviderIn(BaseModel):
 
 def _read() -> list[dict[str, Any]]:
     if not STORE.exists():
-        return []
+        seed = STUDIO_DIR / "providers.json"
+        if not seed.exists():
+            return []
+        try:
+            data = json.loads(seed.read_text("utf-8"))
+            return data if isinstance(data, list) else []
+        except (OSError, json.JSONDecodeError):
+            raise HTTPException(500, "Seed provider registry could not be read.")
     try:
         data = json.loads(STORE.read_text("utf-8"))
         return data if isinstance(data, list) else []
