@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+      - name: Install Studio test dependencies
+        run: python -m pip install "fastapi>=0.110,<1" "uvicorn>=0.27,<1" pycryptodome httpx
       - name: Compile Python modules
         run: python -m py_compile studio_api.py run_services.py config.py main.py
       - name: Validate provider registry
@@ -33,6 +35,8 @@ jobs:
           PY
       - name: Check Studio JavaScript syntax
         run: node --check studio/app.js
+      - name: Run Studio API tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
       - name: Check HTML and API route declarations
         run: |
           python - <<'PY'
@@ -41,7 +45,7 @@ jobs:
           api = Path("studio_api.py").read_text(encoding="utf-8")
           for element in ('id="providerForm"', 'id="addProvider"', 'id="providerList"'):
               assert element in html, f"missing UI element: {element}"
-          for route in ('@app.get("/api/providers")', '@app.post("/api/providers")', '@app.delete("/api/providers/{slug}")'):
+          for route in ('@app.get("/api/providers")', '@app.post("/api/providers"', '@app.delete("/api/providers/{slug}"'):
               assert route in api, f"missing API route: {route}"
           print("Studio UI/API wiring checks passed")
           PY
