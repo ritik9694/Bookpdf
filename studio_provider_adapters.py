@@ -75,14 +75,31 @@ _SESSIONS: Dict[str, ProviderSession] = {}
 
 
 def _json(resp: Any, label: str) -> Dict[str, Any]:
+    """Decode normal JSON and the HTML-wrapped JSON responses used by some AppX hosts."""
     if resp.status_code < 200 or resp.status_code >= 300:
         raise ValueError(f"{label} failed (HTTP {resp.status_code})")
+    data = None
     try:
         data = resp.json()
-    except Exception as exc:
-        raise ValueError(f"{label} returned invalid JSON") from exc
+    except Exception:
+        raw = str(getattr(resp, "text", "") or getattr(resp, "content", "") or "").strip()
+        # Some gateways wrap an otherwise valid JSON body in <pre>, <html> or
+        # a script/template shell. Decode the first complete JSON value without
+        # executing or trusting any embedded HTML/JavaScript.
+        for candidate in (raw, raw.replace("&quot;", '"').replace("&amp;", "&")):
+            starts = [p for p in (candidate.find("{"), candidate.find("[")) if p >= 0]
+            for start in sorted(starts):
+                try:
+                    data, _ = json.JSONDecoder().raw_decode(candidate[start:])
+                    break
+                except Exception:
+                    continue
+            if data is not None:
+                break
+    if isinstance(data, list):
+        data = {"data": data}
     if not isinstance(data, dict):
-        raise ValueError(f"{label} returned an unexpected response")
+        raise ValueError(f"{label} returned invalid JSON (plain or HTML-wrapped).")
     if data.get("status") is False or data.get("success") is False:
         raise ValueError(str(data.get("message") or data.get("msg") or f"{label} rejected")[:180])
     return data
@@ -406,13 +423,38 @@ def batches(session_id: str) -> List[Dict[str, str]]:
     if row.kind == "vidyagram":
         return _vidyagram_catalog(row)
     if row.kind == "appx_universal":
-        base=row.extra["base"]; payload=None
-        for path in ("/get/mycourse","/get/mycoursev2"):
-            try: payload=_json(row.http.get(base+path,params={"userid":row.user_id},timeout=25),"AppX batch list"); break
-            except Exception: continue
-        rows=_find_array(payload or {})
-        if not rows: raise ValueError("AppX host returned no batches from mycoursev2/mycourse.")
-        return [{"id":str(x.get("id") or x.get("courseid") or ""),"name":str(x.get("course_name") or x.get("courseName") or x.get("name") or "Untitled batch")} for x in rows if isinstance(x,dict) and (x.get("id") or x.get("courseid"))]
+        base = row.extra["base"]
+        rows_by_id = {}
+        errors = []
+        # AppX variants expose different catalog shapes. Prefer mycoursev2 and
+        # probe both folder modes; older hosts fall back to mycourse.
+        for path in ("/get/mycoursev2", "/get/mycourse"):
+            for folder_mode in ("0", "1", ""):
+                params = {"userid": row.user_id}
+                if folder_mode:
+                    params["folder_wise_course"] = folder_mode
+                try:
+                    payload = _json(row.http.get(base + path, params=params, timeout=25),
+                                    "AppX batch list")
+                    for item in _find_array(payload):
+                        if not isinstance(item, dict):
+                            continue
+                        ident = str(item.get("id") or item.get("courseid") or item.get("course_id") or "")
+                        if ident:
+                            rows_by_id.setdefault(ident, item)
+                    if rows_by_id:
+                        break
+                except Exception as exc:
+                    errors.append(str(exc)[:100])
+            if rows_by_id:
+                break
+        if not rows_by_id:
+            detail = errors[-1] if errors else "empty catalog"
+            raise ValueError("AppX host returned no batches from mycoursev2/mycourse: " + detail)
+        return [{"id": ident,
+                 "name": str(item.get("course_name") or item.get("courseName") or
+                             item.get("batch_name") or item.get("name") or "Untitled batch")}
+                for ident, item in rows_by_id.items()]
     if row.kind in ("classx", "appx", "samyak"):
         base = row.extra["base"]
         path = "get/mycourseweb" if row.kind == "samyak" else "get/mycourse"
@@ -496,7 +538,25 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
             detail=_json(row.http.get(base+"/get/course_by_id",params={"id":batch_id},timeout=25),"Batch detail").get("data") or []
             if isinstance(detail,list) and detail: title=str(detail[0].get("course_name") or detail[0].get("name") or title)
         except Exception: pass
-        subjects=_find_array(_json(row.http.get(base+"/get/allsubjectfrmlivecourseclass",params={"courseid":batch_id},timeout=25),"Subject list"))
+        subjects_by_id = {}
+        subject_errors = []
+        for folder_mode in ("0", "1", ""):
+            params = {"courseid": batch_id}
+            if folder_mode:
+                params["folder_wise_course"] = folder_mode
+            try:
+                payload = _json(row.http.get(base + "/get/allsubjectfrmlivecourseclass",
+                                             params=params, timeout=25), "Subject list")
+                for subject in _find_array(payload):
+                    if isinstance(subject, dict):
+                        ident = str(subject.get("subjectid") or subject.get("subject_id") or subject.get("id") or "")
+                        if ident:
+                            subjects_by_id.setdefault(ident, subject)
+            except Exception as exc:
+                subject_errors.append(str(exc)[:100])
+        subjects = list(subjects_by_id.values())
+        if not subjects and subject_errors:
+            warnings.append("Subject listing failed in folder-wise modes 0/1: " + subject_errors[-1])
         for sub in subjects:
             sid=str(sub.get("subjectid") or sub.get("subject_id") or sub.get("id") or "")
             if not sid: continue
@@ -527,20 +587,44 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     warnings.append("Skipped topic {}: provider returned no concept IDs.".format(tid))
                     continue
                 for cid in concept_ids:
-                    params={"courseid":batch_id,"subjectid":sid,"topicid":tid,"start":"-1","conceptid":cid}
-                    try:
-                        content=_find_array(_json(row.http.get(
-                            base+"/get/livecourseclassbycoursesubtopconceptapiv3",
-                            params=params,timeout=30
-                        ),"Topic content"))
-                    except Exception as exc:
-                        warnings.append("Skipped concept {} in topic {}: {}".format(cid,tid,str(exc)[:120]))
+                    content_by_signature = {}
+                    content_errors = []
+                    # folder_wise_course=0 is the flat course tree; =1 is the
+                    # folder-oriented tree. Some AppX hosts ignore this flag,
+                    # so merge by stable resource identity/URL to avoid doubles.
+                    for folder_mode in ("0", "1"):
+                        mode_params = dict(params, folder_wise_course=folder_mode)
+                        try:
+                            payload = _json(row.http.get(
+                                base + "/get/livecourseclassbycoursesubtopconceptapiv3",
+                                params=mode_params, timeout=30
+                            ), "Topic content")
+                            for resource in _find_array(payload):
+                                if not isinstance(resource, dict):
+                                    continue
+                                signature = str(resource.get("id") or resource.get("class_id") or
+                                                resource.get("Title") or resource.get("title") or "") + "|" + str(
+                                                resource.get("download_link") or resource.get("pdf_link") or
+                                                resource.get("embed_url") or resource.get("video_url") or "")
+                                content_by_signature.setdefault(signature, resource)
+                        except Exception as exc:
+                            content_errors.append(str(exc)[:120])
+                    if not content_by_signature and content_errors:
+                        warnings.append("Skipped concept {} in topic {}: {}".format(
+                            cid, tid, content_errors[-1]))
                         continue
-                    for resource in content:
-                        if not isinstance(resource,dict): continue
-                        name=resource.get("Title") or resource.get("title") or "Untitled"
-                        _item(items,name,_decrypt_appx(resource.get("download_link") or resource.get("embed_url") or resource.get("video_url")),"video",subject=sub.get("subject_name") or sub.get("name",""),topic=topic.get("topic_name") or topic.get("name",""))
-                        _item(items,name,_decrypt_appx(resource.get("pdf_link") or resource.get("file_url")),"pdf",subject=sub.get("subject_name") or sub.get("name",""),topic=topic.get("topic_name") or topic.get("name",""))
+                    seen_urls = set()
+                    for resource in content_by_signature.values():
+                        name = resource.get("Title") or resource.get("title") or "Untitled"
+                        video_url = _decrypt_appx(resource.get("download_link") or
+                                                  resource.get("embed_url") or resource.get("video_url"))
+                        pdf_url = _decrypt_appx(resource.get("pdf_link") or resource.get("file_url"))
+                        for link, kind in ((video_url, "video"), (pdf_url, "pdf")):
+                            if link and link not in seen_urls:
+                                seen_urls.add(link)
+                                _item(items, name, link, kind,
+                                      subject=sub.get("subject_name") or sub.get("name", ""),
+                                      topic=topic.get("topic_name") or topic.get("name", ""))
                         if len(items)>=MAX_ITEMS: warnings.append("Stopped at the 12,000-resource safety limit."); return {"batch":{"id":batch_id,"name":title},"items":items,"warnings":warnings}
         if not items: warnings.append("No direct media URLs found. Folder-wise/app-only payloads may need an institute-specific mapping.")
     if row.kind in ("classx", "appx", "samyak"):
