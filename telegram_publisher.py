@@ -114,6 +114,7 @@ def _run(job_id: str, chat_id: str, batch_name: str, items: list[dict[str, Any]]
         job["state"] = "cancelled" if cancel.is_set() else "completed"
         job["finished_at"] = time.time()
     _active.pop(job_id, None)
+    _pause_events.pop(job_id, None)
 
 
 def start_job(chat_id: str, batch_name: str, items: list[dict[str, Any]]) -> dict[str, Any]:
@@ -135,11 +136,9 @@ def start_job(chat_id: str, batch_name: str, items: list[dict[str, Any]]) -> dic
     with _lock:
         _jobs[job_id] = job
         _active[job_id] = cancel
+        _pause_events[job_id] = pause
     thread = threading.Thread(target=_run, args=(job_id, check["chat_id"], batch_name, items, pause, cancel), daemon=True)
     thread.start()
-    # Retain the pause event for the controls endpoint.
-    setattr(thread, "_studio_pause", pause)
-    _pause_events[job_id] = pause
     return dict(job)
 
 
