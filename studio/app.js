@@ -75,17 +75,20 @@ const webTokenOnly=new Set(["physics-wallah","khan-gs","classplus"]);
 function webStatus(s){$("#webSessionStatus").textContent=s}
 function renderWebProviderOptions(){
  const select=$("#webProvider"),known=new Set([...select.options].map(o=>o.value));
- providers.filter(p=>(p.adapter==="custom_rest"||p.adapter==="vidyagram")&&!known.has(p.slug)).forEach(p=>{
-  const opt=document.createElement("option");opt.value=p.slug;opt.textContent=p.name+" · Custom REST";select.appendChild(opt);
+ providers.filter(p=>(p.adapter==="custom_rest"||p.adapter==="vidyagram"||p.adapter==="moodle"||p.adapter==="kgs")&&!known.has(p.slug)).forEach(p=>{
+  const opt=document.createElement("option");opt.value=p.slug;opt.textContent=p.name+" · "+(p.adapter==="moodle"?"Moodle":p.adapter==="kgs"?"KGS":"Custom REST");select.appendChild(opt);
  });
 }
 function webProviderFields(){
  const slug=$("#webProvider").value, p=providers.find(x=>x.slug===slug), mode=p?.auth_mode||"login_token";
  const appx=slug==="appx-universal"||slug==="parmar-academy";
- $("#webBaseWrap").hidden=!appx;
+ const noAuth=mode==="none";
+ $("#webBaseWrap").hidden=!(appx||slug==="moodle");
+ $("#webBaseUrl").placeholder=slug==="moodle"?"https://your-moodle-domain.com":"https://institute-api-origin.com";
+ $("#webBaseWrap").hidden=!(appx||slug==="moodle");
  $("#webUserIdWrap").hidden=!appx;
  $("#appxTokenFileWrap").hidden=!appx;
- if(appx) $("#webBaseUrl").value=p?.base_url||"";
+ if(appx||slug==="moodle") $("#webBaseUrl").value=p?.base_url||"";
  const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
  $("#webTokenWrap").hidden=!(tokenOnly||appx);
  $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
@@ -115,7 +118,7 @@ $("#webLogin").onclick=async()=>{
  if(needsToken&&!token){webStatus("Paste the provider access token.");return}
  $("#webLogin").disabled=true;webStatus("Connecting securely…");
  try{
-  const base_url=(slug==="appx-universal"||slug==="parmar-academy")?$("#webBaseUrl").value.trim():"";
+  const base_url=(slug==="appx-universal"||slug==="parmar-academy"||slug==="moodle")?$("#webBaseUrl").value.trim():"";
   const user_id=$("#webUserId").value.trim();
   const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token,base_url,user_id});
   webSessionId=d.session_id;$("#webPassword").value="";$("#webToken").value="";
