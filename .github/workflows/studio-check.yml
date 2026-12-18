@@ -20,7 +20,7 @@ jobs:
       - name: Install Studio test dependencies
         run: python -m pip install "fastapi>=0.110,<1" "uvicorn>=0.27,<1" pycryptodome httpx requests cloudscraper
       - name: Compile Python modules
-        run: python -m py_compile studio_api.py studio_adapters.py telegram_publisher.py run_services.py config.py main.py
+        run: python -m py_compile studio_api.py studio_adapters.py studio_provider_adapters.py telegram_publisher.py run_services.py config.py main.py
       - name: Validate provider registry
         run: |
           python - <<'PY'
@@ -43,9 +43,9 @@ jobs:
           from pathlib import Path
           html = Path("studio/index.html").read_text(encoding="utf-8")
           api = Path("studio_api.py").read_text(encoding="utf-8")
-          for element in ('id="providerForm"', 'id="addProvider"', 'id="providerList"', 'id="tgChannel"', 'id="tgPublish"'):
+          for element in ('id="providerForm"', 'id="addProvider"', 'id="providerList"', 'id="providerWorkbench"', 'id="webProvider"', 'id="webLogin"', 'id="webExtract"', 'id="tgChannel"', 'id="tgPublish"'):
               assert element in html, f"missing UI element: {element}"
-          for route in ('@app.get("/api/providers")', '@app.post("/api/providers"', '@app.delete("/api/providers/{slug}"', '@app.post("/api/telegram/check")', '@app.post("/api/telegram/publish")', '@app.get("/api/telegram/jobs/{job_id}")'):
+          for route in ('@app.get("/api/providers")', '@app.post("/api/providers"', '@app.delete("/api/providers/{slug}"', '@app.post("/api/adapters/{slug}/login")', '@app.post("/api/adapters/{slug}/batches")', '@app.post("/api/adapters/{slug}/extract")', '@app.post("/api/telegram/check")', '@app.post("/api/telegram/publish")', '@app.get("/api/telegram/jobs/{job_id}")'):
               assert route in api, f"missing API route: {route}"
           print("Studio UI/API wiring checks passed")
           PY
