@@ -37,6 +37,10 @@ Admin requests use `Authorization: Bearer <STUDIO_ADMIN_TOKEN>`. The browser ask
 - `POST /api/providers` (admin)
 - `DELETE /api/providers/{slug}` (admin)
 - `POST /api/decode/mgconcept`
+- `POST /api/adapters/mgconcept/login` (credentials are not persisted)
+- `POST /api/adapters/mgconcept/batches` (temporary server-side session)
+- `POST /api/adapters/mgconcept/extract` (video/PDF link manifest)
+- `POST /api/adapters/mgconcept/logout`
 
 ## Local development
 
@@ -49,3 +53,10 @@ export AUTH_USERS=...
 export STUDIO_ADMIN_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 python run_services.py
 ```
+
+
+## Web adapter coverage
+
+MGConcept is the first live web adapter. It supports account login, batch listing, subject/topic traversal, encrypted resource-link decoding, and importing the resulting video/PDF manifest into the Batch Extractor. Its temporary authenticated session is held in process memory for up to 30 minutes of inactivity and is cleared on logout or process restart. Run behind HTTPS; do not expose this API over plain HTTP.
+
+The remaining provider entries are still Telegram-handler integrations until their own API flows are ported and tested. A registry entry is not evidence that its web adapter is ready.
