@@ -43,9 +43,9 @@ jobs:
           from pathlib import Path
           html = Path("studio/index.html").read_text(encoding="utf-8")
           api = Path("studio_api.py").read_text(encoding="utf-8")
-          for element in ('id="providerForm"', 'id="addProvider"', 'id="providerList"'):
+          for element in ('id="providerForm"', 'id="addProvider"', 'id="providerList"', 'id="tgChannel"', 'id="tgPublish"'):
               assert element in html, f"missing UI element: {element}"
-          for route in ('@app.get("/api/providers")', '@app.post("/api/providers"', '@app.delete("/api/providers/{slug}"'):
+          for route in ('@app.get("/api/providers")', '@app.post("/api/providers"', '@app.delete("/api/providers/{slug}"', '@app.post("/api/telegram/check")', '@app.post("/api/telegram/publish")', '@app.get("/api/telegram/jobs/{job_id}")'):
               assert route in api, f"missing API route: {route}"
           print("Studio UI/API wiring checks passed")
           PY
