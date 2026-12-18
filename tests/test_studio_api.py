@@ -247,6 +247,18 @@ class StudioApiTests(unittest.TestCase):
             self.assertIn(("content", "1"), fake.modes)
             studio_provider_adapters.logout(session["session_id"])
 
+    def test_appx_registry_does_not_override_penpencil_handler(self):
+        class FakeSession:
+            def __init__(self): self.headers = {}
+        with patch.object(studio_provider_adapters.requests, "Session", FakeSession):
+            session = studio_provider_adapters.login(
+                "physics-wallah", token="existing-pw-token",
+                provider_config={"adapter": "appx"})
+            row = studio_provider_adapters._get(session["session_id"])
+            self.assertEqual(row.kind, "penpencil")
+            self.assertEqual(row.token, "existing-pw-token")
+            studio_provider_adapters.logout(session["session_id"])
+
     def test_telegram_publish_api_requires_admin(self):
         response = self.client.post("/api/telegram/check", json={"channel": "@demo"})
         self.assertEqual(response.status_code, 401)
