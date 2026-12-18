@@ -110,7 +110,7 @@ def list_providers():
 
 
 @app.post("/api/providers", status_code=201)
-def add_provider(payload: ProviderIn, authorization: str | None = Header(default=None)):
+def add_provider(payload: ProviderIn, authorization: Optional[str] = Header(default=None)):
     _admin(authorization)
     rows = _read()
     if any(p.get("slug") == payload.slug for p in rows):
@@ -123,7 +123,7 @@ def add_provider(payload: ProviderIn, authorization: str | None = Header(default
 
 
 @app.delete("/api/providers/{slug}")
-def remove_provider(slug: str, authorization: str | None = Header(default=None)):
+def remove_provider(slug: str, authorization: Optional[str] = Header(default=None)):
     _admin(authorization)
     rows = _read()
     updated = [p for p in rows if p.get("slug") != slug]
