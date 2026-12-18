@@ -195,6 +195,58 @@ class StudioApiTests(unittest.TestCase):
             self.assertEqual(result.json()["items"][0]["url"],"https://cdn.example.in/lecture.m3u8")
             self.client.post("/api/adapters/parmar-academy/logout",json={"session_id":sid})
 
+    def test_appx_html_wrapped_json_and_folder_modes(self):
+        class HtmlResponse:
+            status_code = 200
+            text = '<html><body><pre>{"data":[{"id":"b-html","course_name":"Wrapped batch"}]}</pre></body></html>'
+            def json(self):
+                raise ValueError("not plain JSON")
+
+        parsed = studio_provider_adapters._json(HtmlResponse(), "Wrapped response")
+        self.assertEqual(parsed["data"][0]["id"], "b-html")
+
+        class FakeResponse:
+            status_code = 200
+            def __init__(self, payload): self.payload = payload
+            def json(self): return self.payload
+
+        class FakeSession:
+            def __init__(self): self.headers = {}; self.modes = []
+            def post(self, url, **kwargs):
+                return FakeResponse({"data": {"userid": "u88", "token": "token88"}})
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/mycoursev2"):
+                    self.modes.append(("batch", params.get("folder_wise_course")))
+                    return FakeResponse({"data": [{"id": "b88", "course_name": "Folder batch"}]})
+                if url.endswith("/get/course_by_id"):
+                    return FakeResponse({"data": [{"course_name": "Folder batch"}]})
+                if url.endswith("/get/allsubjectfrmlivecourseclass"):
+                    self.modes.append(("subject", params.get("folder_wise_course")))
+                    return FakeResponse({"data": [{"subjectid": "s8", "subject_name": "Maths"}]})
+                if url.endswith("/get/alltopicfrmlivecourseclass"):
+                    return FakeResponse({"data": [{"topicid": "t8", "topic_name": "Algebra"}]})
+                if url.endswith("/get/allconceptfrmlivecourseclass"):
+                    return FakeResponse({"data": [{"conceptid": "c8"}]})
+                if url.endswith("/get/livecourseclassbycoursesubtopconceptapiv3"):
+                    self.modes.append(("content", params.get("folder_wise_course")))
+                    return FakeResponse({"data": [{"Title": "Lesson 8",
+                        "download_link": "https://cdn.example.in/lesson8.m3u8",
+                        "pdf_link": "https://cdn.example.in/lesson8.pdf"}]})
+                raise AssertionError(url)
+
+        fake = FakeSession()
+        with patch.object(studio_provider_adapters.cloudscraper, "create_scraper", lambda: fake):
+            session = studio_provider_adapters.login("appx-universal", username="9876543210",
+                password="test-password", provider_config={"base_url": "https://demo.classx.co.in"})
+            batch_rows = studio_provider_adapters.batches(session["session_id"])
+            result = studio_provider_adapters.extract(session["session_id"], batch_rows[0]["id"])
+            self.assertEqual(len(result["items"]), 2)
+            self.assertEqual({x["type"] for x in result["items"]}, {"video", "pdf"})
+            self.assertIn(("content", "0"), fake.modes)
+            self.assertIn(("content", "1"), fake.modes)
+            studio_provider_adapters.logout(session["session_id"])
+
     def test_telegram_publish_api_requires_admin(self):
         response = self.client.post("/api/telegram/check", json={"channel": "@demo"})
         self.assertEqual(response.status_code, 401)
