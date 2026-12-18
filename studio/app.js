@@ -85,7 +85,7 @@ function webProviderFields(){
  $("#webBaseWrap").hidden=!(appx||slug==="moodle");
  $("#webBaseUrl").placeholder=slug==="moodle"?"https://your-moodle-domain.com":"https://institute-api-origin.com";
  $("#webBaseWrap").hidden=!(appx||slug==="moodle");
- $("#webUserIdWrap").hidden=!appx;
+ $("#webUserIdWrap").hidden=!(appx||slug==="selectionway");
  $("#appxTokenFileWrap").hidden=!appx;
  if(appx||slug==="moodle") $("#webBaseUrl").value=p?.base_url||"";
  const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
