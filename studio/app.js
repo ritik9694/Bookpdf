@@ -176,6 +176,39 @@ if(appxTokenFile) appxTokenFile.onchange=async e=>{
  webStatus("Multi-token check complete · "+valid+" valid with batches · "+empty+" valid but empty · "+failed+" failed. Tokens were not saved.");e.target.value="";
 };
 
+const freeTestFile=$("#freeTestFile"), freeTestStatus=$("#freeTestStatus");
+$("#freeTestImportBtn").onclick=async()=>{
+ const file=freeTestFile?.files?.[0];
+ if(!file){freeTestStatus.textContent="Select an HTML or TXT file first.";return}
+ freeTestStatus.textContent="Reading "+file.name+"…";
+ try{
+  const raw=await file.text(), found=[];
+  if(/\\.html?$/i.test(file.name)){
+   const doc=new DOMParser().parseFromString(raw,"text/html");
+   doc.querySelectorAll("a[href]").forEach(a=>{
+    const href=a.getAttribute("href")||"";
+    if(/^https?:\\/\\//i.test(href)) found.push({name:(a.textContent||"").trim()||"Test resource",url:href});
+   });
+  }else{
+   raw.split(/\\r?\\n/).forEach((line,index)=>{
+    const text=line.trim();if(!text)return;
+    const match=text.match(/^(.*?)\\s*[:|]\\s*(https?:\\/\\/\\S+)$/i);
+    const url=match?match[2]:(text.match(/https?:\\/\\/\\S+/i)||[])[0];
+    if(url)found.push({name:match?match[1].trim():(url.split("/").pop().split("?")[0]||"Test resource "+(index+1)),url});
+   });
+  }
+  const unique=new Map();
+  found.forEach(x=>{if(!unique.has(x.url))unique.set(x.url,{...x,type:typ(x.url),source:"free-test-series"})});
+  const imported=[...unique.values()];
+  items=items.concat(imported);
+  $("#batchName").value=file.name.replace(/\\.(html?|txt)$/i,"")||"Free Test Series";
+  $("#description").value="Imported without login from "+file.name;
+  update();
+  freeTestStatus.textContent=imported.length+" unique direct link(s) imported · "+(found.length-imported.length)+" duplicate(s) skipped.";
+  if(imported.length)view("batch");
+ }catch(err){freeTestStatus.textContent="Import failed: "+err.message}
+};
+
 loadProviders();update();
 
 
