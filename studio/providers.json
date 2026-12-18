@@ -338,34 +338,34 @@
   {
     "name": "VideoCrypt",
     "slug": "videocrypt",
-    "adapter": "custom_rest",
+    "adapter": "videocrypt",
     "base_url": "https://appapi.videocrypt.in",
     "login_path": "/data_model/master_hit/get_app_details",
     "batches_path": "/data_model/course/get_courses",
     "contents_path": "/data_model/course/get_master_data",
-    "auth_mode": "bearer",
+    "auth_mode": "header",
     "resource_types": [
       "video",
       "pdf"
     ],
-    "status": "configuration_only",
-    "notes": "Provider family detected in reference bundle. Dedicated App ID/JWT and nested folder resolver still require a tested app profile."
+    "status": "web_api_ready",
+    "notes": "VideoCrypt family adapter. Requires account-owned JWT and User ID; app ID is selected automatically (166 VideoCrypt, 655 Study LAB). API response schema/encrypted payload may need live validation."
   },
   {
     "name": "Study LAB",
     "slug": "studylab",
-    "adapter": "custom_rest",
+    "adapter": "videocrypt",
     "base_url": "https://appapi.videocrypt.in",
     "login_path": "/data_model/master_hit/content",
     "batches_path": "/data_model/course/get_courses",
     "contents_path": "/data_model/course_deprecated/get_course_detail",
-    "auth_mode": "bearer",
+    "auth_mode": "header",
     "resource_types": [
       "video",
       "pdf"
     ],
-    "status": "configuration_only",
-    "notes": "VideoCrypt App ID 655 profile. Dedicated userId/JWT headers and folder traversal still require live account validation."
+    "status": "web_api_ready",
+    "notes": "VideoCrypt family adapter. Requires account-owned JWT and User ID; app ID is selected automatically (166 VideoCrypt, 655 Study LAB). API response schema/encrypted payload may need live validation."
   },
   {
     "name": "SelectionWay",
