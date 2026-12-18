@@ -75,8 +75,8 @@ const webTokenOnly=new Set(["physics-wallah","khan-gs","classplus"]);
 function webStatus(s){$("#webSessionStatus").textContent=s}
 function renderWebProviderOptions(){
  const select=$("#webProvider"),known=new Set([...select.options].map(o=>o.value));
- providers.filter(p=>p.status==="web_api_ready"&&(p.adapter==="custom_rest"||p.adapter==="vidyagram"||p.adapter==="moodle"||p.adapter==="kgs")&&!known.has(p.slug)).forEach(p=>{
-  const opt=document.createElement("option");opt.value=p.slug;opt.textContent=p.name+" · "+(p.adapter==="moodle"?"Moodle":p.adapter==="kgs"?"KGS":"Custom REST");select.appendChild(opt);
+ providers.filter(p=>p.status==="web_api_ready"&&(p.adapter==="custom_rest"||p.adapter==="vidyagram"||p.adapter==="moodle"||p.adapter==="kgs"||p.adapter==="selectionway")&&!known.has(p.slug)).forEach(p=>{
+  const opt=document.createElement("option");opt.value=p.slug;opt.textContent=p.name+" · "+(p.adapter==="moodle"?"Moodle":p.adapter==="kgs"?"KGS":p.adapter==="selectionway"?"SelectionWay":"Custom REST");select.appendChild(opt);
  });
 }
 function webProviderFields(){
@@ -89,10 +89,10 @@ function webProviderFields(){
  $("#appxTokenFileWrap").hidden=!appx;
  if(appx||slug==="moodle") $("#webBaseUrl").value=p?.base_url||"";
  const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
- $("#webTokenWrap").hidden=!(tokenOnly||appx);
+ $("#webTokenWrap").hidden=!(tokenOnly||appx||slug==="selectionway");
  $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
  $("#webPasswordWrap").hidden=tokenOnly||noAuth;
- $("#webToken").placeholder=appx?"Optional AppX access token":"Existing bearer/access token";
+ $("#webToken").placeholder=appx?"Optional AppX access token":slug==="selectionway"?"Optional existing SelectionWay JWT":"Existing bearer/access token";
  $("#webUsername").placeholder=slug==="vidyagram"?"Vidyagram registered mobile number or email":"Registered email or mobile";
 }
 async function webRequest(path,body){
@@ -113,7 +113,7 @@ $("#webLogin").onclick=async()=>{
  const needsToken=webTokenOnly.has(slug)||mode==="bearer"||mode==="header";
  const needsCredentials=!needsToken&&mode!=="none";
  const appxLogin=slug==="appx-universal"||slug==="parmar-academy";
- if(needsCredentials&&((!username&&!(appxLogin&&token))||(!password&&!(appxLogin&&(token||username.includes("*")))))){webStatus("Enter ID*Password or an AppX access token.");return}
+ if(needsCredentials&&slug!=="selectionway"&&((!username&&!(appxLogin&&token))||(!password&&!(appxLogin&&(token||username.includes("*")))))){webStatus("Enter ID*Password or an AppX access token.");return}
  if(needsToken&&!token){webStatus("Paste the provider access token.");return}
  $("#webLogin").disabled=true;webStatus("Connecting securely…");
  try{
