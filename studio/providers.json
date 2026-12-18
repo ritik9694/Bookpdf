@@ -1,5 +1,21 @@
 [
   {
+    "name": "Parmar Academy",
+    "slug": "parmar-academy",
+    "adapter": "appx",
+    "base_url": "https://parmaracademyapi.classx.co.in",
+    "login_path": "/post/userLogin · /post/login",
+    "batches_path": "/get/mycoursev2 · /get/mycourse",
+    "contents_path": "/get/allsubjectfrmlivecourseclass → /get/alltopicfrmlivecourseclass → /get/livecourseclassbycoursesubtopconceptapiv3",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "needs_live_verification",
+    "notes": "Parmar Academy AppX host. Uses the shared AppX adapter; confirm account login and folder-wise payload compatibility before treating as verified."
+  },
+  {
     "name": "Universal AppX / TeachX / ClassX",
     "slug": "appx-universal",
     "adapter": "appx",
