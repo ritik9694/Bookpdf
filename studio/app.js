@@ -67,4 +67,5 @@ $("#mgLogout").onclick=async()=>{
  mgSessionId="";$("#mgBatch").innerHTML='<option value="">Sign in first</option>';$("#mgBatch").disabled=true;
  $("#mgLogout").disabled=true;$("#mgExtract").disabled=true;mgStatus("Signed out. Server-side session cleared.");
 };
-\nloadProviders();update();
+
+loadProviders();update();
