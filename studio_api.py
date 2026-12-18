@@ -236,6 +236,7 @@ class ProviderLoginIn(BaseModel):
     username: str = Field(default="", max_length=180)
     password: str = Field(default="", max_length=256)
     token: str = Field(default="", max_length=4096)
+    base_url: str = Field(default="", max_length=300)
 
 
 class ProviderSessionIn(BaseModel):
@@ -252,6 +253,7 @@ def provider_login(slug: str, payload: ProviderLoginIn):
         raise HTTPException(400, "Use the MGConcept login panel.")
     try:
         config = next((row for row in _read() if row.get("slug") == slug), None)
+        if slug == "appx-universal" and payload.base_url: config = {**(config or {}), "base_url": payload.base_url}
         return studio_provider_adapters.login(slug, payload.username, payload.password, payload.token, config)
     except Exception as exc:
         raise HTTPException(400, str(exc)[:300])
