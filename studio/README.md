@@ -27,12 +27,13 @@ The Studio now has a unified web login → batch listing → extraction workbenc
 - Exampur
 - MGConcept (separate adapter with its own cipher format)
 - Chandra Institute (requires `CHANDRA_APP_AUTH`)
+- Vidyagram (dedicated mobile/email + password or runtime token login; active catalog, course-folder traversal and e-books)
 
 These adapters return video/PDF/link manifests; they do not download course media. AppX/ClassX encrypted links are decrypted server-side. Sessions are held in process memory for up to 30 minutes of inactivity and cleared on logout or process restart. Passwords and tokens are not written to the provider registry.
 
 **Verification note:** CI validates Python compilation, JavaScript syntax, registry structure and API tests. Each provider still needs a real account smoke test because provider APIs, account permissions, and response formats can change. PW/Khan and Classplus require a current access token in the Studio form. Chandra requires `CHANDRA_APP_AUTH` on the server.
 
-The original hosted Studio's additional platform templates (for example VideoCrypt, Study LAB, SelectionWay, Vidyagram, Graphy, TrainerCentral and Moodle) are not implemented by the public `NtrRaz/txtExtractor` provider handlers. They need their exact provider endpoints/auth flows or their adapter source before they can be ported reliably; they are not marked as working adapters here.
+The original hosted Studio's additional platform templates still needing dedicated adapters include VideoCrypt, Study LAB, SelectionWay, Graphy, TrainerCentral and Moodle. Vidyagram is now separately registered using the endpoint map shown in the hosted Studio: `/api/users/login`, `/api/users/mobile-login`, `/api/courses/active`, `/api/course-folders/{id}` and `/api/ebooks/all`. The Vidyagram adapter is covered by a mocked API test, but a real account smoke test is still required to confirm the upstream request body and signed media response schema.
 
 ## Admin and security
 
