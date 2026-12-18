@@ -15,6 +15,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+import studio_adapters
 
 ROOT = Path(__file__).resolve().parent
 STUDIO_DIR = ROOT / "studio"
@@ -24,6 +25,19 @@ MG_KEY = b"638udh3829162018"
 
 app = FastAPI(title="Bookpdf Studio API", docs_url=None, redoc_url=None)
 app.mount("/studio", StaticFiles(directory=str(STUDIO_DIR), html=True), name="studio")
+
+
+class MGLoginIn(BaseModel):
+    email: str = Field(min_length=3, max_length=160)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class MGSessionIn(BaseModel):
+    session_id: str = Field(min_length=32, max_length=64, pattern=r"^[a-f0-9]+$")
+
+
+class MGExtractIn(MGSessionIn):
+    batch_id: str = Field(min_length=1, max_length=100)
 
 
 class ProviderIn(BaseModel):
@@ -131,6 +145,35 @@ def remove_provider(slug: str, authorization: Optional[str] = Header(default=Non
         raise HTTPException(404, "Institute not found.")
     _write(updated)
     return {"ok": True, "deleted": slug}
+
+
+@app.post("/api/adapters/mgconcept/login")
+def mgconcept_login(payload: MGLoginIn):
+    try:
+        return studio_adapters.login(payload.email, payload.password)
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:240])
+
+
+@app.post("/api/adapters/mgconcept/batches")
+def mgconcept_batches(payload: MGSessionIn):
+    try:
+        return {"batches": studio_adapters.batches(payload.session_id)}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:240])
+
+
+@app.post("/api/adapters/mgconcept/extract")
+def mgconcept_extract(payload: MGExtractIn):
+    try:
+        return studio_adapters.extract(payload.session_id, payload.batch_id)
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:240])
+
+
+@app.post("/api/adapters/mgconcept/logout")
+def mgconcept_logout(payload: MGSessionIn):
+    return {"ok": studio_adapters.logout(payload.session_id)}
 
 
 @app.post("/api/decode/mgconcept")
