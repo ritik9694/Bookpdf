@@ -432,7 +432,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     payload = _json(folder_response, "Vidyagram course folder")
             except Exception:
                 pass
-        _vidyagram_walk(row, payload, items, set())
+        _vidyagram_walk(row, payload, items, {batch_id} if batch_id != "VG-EBOOKS-PACK" else set())
         if not items:
             warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
     if row.kind in ("classx", "appx", "samyak"):
