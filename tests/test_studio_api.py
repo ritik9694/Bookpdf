@@ -213,7 +213,7 @@ class StudioApiTests(unittest.TestCase):
             def json(self): return self.payload
 
         class FakeSession:
-            def __init__(self): self.headers = {}; self.modes = []
+            def __init__(self): self.headers = {}; self.modes = []; self.content_params = []
             def post(self, url, **kwargs):
                 return FakeResponse({"data": {"userid": "u88", "token": "token88"}})
             def get(self, url, params=None, **kwargs):
@@ -232,6 +232,7 @@ class StudioApiTests(unittest.TestCase):
                     return FakeResponse({"data": [{"conceptid": "c8"}]})
                 if url.endswith("/get/livecourseclassbycoursesubtopconceptapiv3"):
                     self.modes.append(("content", params.get("folder_wise_course")))
+                    self.content_params.append(dict(params))
                     return FakeResponse({"data": [{"Title": "Lesson 8",
                         "download_link": "https://cdn.example.in/lesson8.m3u8",
                         "pdf_link": "https://cdn.example.in/lesson8.pdf"}]})
@@ -247,6 +248,12 @@ class StudioApiTests(unittest.TestCase):
             self.assertEqual({x["type"] for x in result["items"]}, {"video", "pdf"})
             self.assertIn(("content", "0"), fake.modes)
             self.assertIn(("content", "1"), fake.modes)
+            for request_params in fake.content_params:
+                self.assertEqual(request_params.get("courseid"), "b88")
+                self.assertEqual(request_params.get("subjectid"), "s8")
+                self.assertEqual(request_params.get("topicid"), "t8")
+                self.assertEqual(request_params.get("conceptid"), "c8")
+                self.assertEqual(request_params.get("start"), "-1")
             studio_provider_adapters.logout(session["session_id"])
 
     def test_appx_registry_does_not_override_penpencil_handler(self):
