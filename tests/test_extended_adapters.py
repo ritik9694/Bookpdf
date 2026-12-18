@@ -114,7 +114,10 @@ class SelectionWayAdapterTests(unittest.TestCase):
     def test_existing_jwt_purchases_and_nested_resource_extraction(self):
         fake = SelectionWaySession()
         with patch.object(studio_extended_adapters.requests, "Session", lambda: fake):
-            login = studio_extended_adapters.selectionway_login("", "", "header.payload.signature")
+            import base64, json
+            payload = base64.urlsafe_b64encode(json.dumps({"sub": "account-1234", "userId": "user-123"}).encode()).decode().rstrip("=")
+            jwt = "eyJhbGciOiJub25lIn0." + payload + ".signature"
+            login = studio_extended_adapters.selectionway_login("", "", jwt)
             row = type("Row", (), {"http": fake, "token": login["token"],
                                    "user_id": login["user_id"], "extra": login["extra"]})()
             batches = studio_extended_adapters.selectionway_batches(row)
