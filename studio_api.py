@@ -251,7 +251,8 @@ def provider_login(slug: str, payload: ProviderLoginIn):
     if slug == "mgconcept":
         raise HTTPException(400, "Use the MGConcept login panel.")
     try:
-        return studio_provider_adapters.login(slug, payload.username, payload.password, payload.token)
+        config = next((row for row in _read() if row.get("slug") == slug), None)
+        return studio_provider_adapters.login(slug, payload.username, payload.password, payload.token, config)
     except Exception as exc:
         raise HTTPException(400, str(exc)[:300])
 
