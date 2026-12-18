@@ -617,7 +617,14 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     # folder-oriented tree. Some AppX hosts ignore this flag,
                     # so merge by stable resource identity/URL to avoid doubles.
                     for folder_mode in ("0", "1"):
-                        mode_params = dict(params, folder_wise_course=folder_mode)
+                        mode_params = {
+                            "courseid": batch_id,
+                            "subjectid": sid,
+                            "topicid": tid,
+                            "conceptid": cid,
+                            "start": "-1",
+                            "folder_wise_course": folder_mode,
+                        }
                         try:
                             payload = _json(row.http.get(
                                 base + "/get/livecourseclassbycoursesubtopconceptapiv3",
