@@ -32,6 +32,7 @@ CLASSX = {
 }
 RWA = {
     "rojgar-with-ankit": "https://rozgarapinew.teachx.in",
+    "teachx-rojgar": "https://rozgarapinew.teachx.in",
     "the-last-exam": "https://lastexamapi.teachx.in",
     "mission-institute": "https://missionapi.appx.co.in",
 }
