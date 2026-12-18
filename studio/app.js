@@ -47,7 +47,7 @@ $("#mgLogin").onclick=async()=>{
   $("#mgBatch").innerHTML='<option value="">Select a batch…</option>'+b.batches.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.id)+'</option>').join("");
   $("#mgBatch").disabled=false;$("#mgLogout").disabled=false;
   $("#mgExtract").disabled=false;mgStatus("Signed in. "+b.batches.length+" batch(es) loaded. Session expires after 30 minutes of inactivity.");
- }catch(e){mgSessionId="";mgStatus("Login failed: "+e.message)}
+ }catch(e){if(mgSessionId){try{await mgRequest("/api/adapters/mgconcept/logout",{session_id:mgSessionId})}catch(ignore){}}mgSessionId="";$("#mgBatch").innerHTML='<option value="">Sign in first</option>';$("#mgBatch").disabled=true;$("#mgLogout").disabled=true;$("#mgExtract").disabled=true;mgStatus("Login failed: "+e.message)}
  finally{$("#mgLogin").disabled=false}
 };
 $("#mgExtract").onclick=async()=>{
