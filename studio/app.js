@@ -19,7 +19,7 @@ function manifest(){return{schemaVersion:1,batch:{name:$("#batchName").value,id:
 function save(name,data,type){const a=document.createElement("a"),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
 $("#json").onclick=()=>save("batch-manifest.json",JSON.stringify(manifest(),null,2),"application/json");$("#txt").onclick=()=>save("batch-links.txt",items.map(x=>x.name+":"+x.url).join("\n"),"text/plain");
 async function loadProviders(){try{const r=await fetch("/api/providers");if(!r.ok)throw Error("API "+r.status);const d=await r.json();providers=d.providers||[];renderProviders();$("#apiStatus").textContent="Connected · "+providers.length+" institutes"}catch(e){$("#apiStatus").textContent="API offline · run the Studio server to manage institutes";$("#providerList").innerHTML='<div class="notice"><b>Server not connected</b><span>Start with: uvicorn studio_api:app --host 0.0.0.0 --port 8000</span></div>'}}
-function renderProviders(){const badge=p=>p.status==="existing_telegram"?"TELEGRAM HANDLER · WEB API NOT WIRED":"CONFIGURATION ONLY";
+function renderProviders(){const badge=p=>p.status==="web_api_ready"?"WEB API READY":p.status==="existing_telegram"?"TELEGRAM HANDLER · WEB API NOT WIRED":"CONFIGURATION ONLY";
  $("#providerList").innerHTML=providers.length?providers.map(p=>'<article class="provider"><div class="providerTop"><b>'+esc(p.name)+'</b><span class="providerState">'+esc(badge(p))+'</span></div><p>'+esc(p.notes||p.adapter)+'</p><small>'+esc(p.adapter.toUpperCase())+' · '+esc(p.slug)+'</small><button class="removeProvider" data-remove="'+esc(p.slug)+'">Remove</button></article>').join(""):'<div class="empty">No institutes registered yet.</div>'}
 $("#addProvider").onclick=()=>$("#providerForm").hidden=!$("#providerForm").hidden;
 $("#cancelProvider").onclick=()=>$("#providerForm").hidden=true;
@@ -29,4 +29,42 @@ $("#providerForm").onsubmit=async e=>{e.preventDefault();const token=prompt("Stu
 $("#providerList").onclick=async e=>{const b=e.target.closest("[data-remove]");if(!b)return;if(!confirm("Remove "+b.dataset.remove+" from registry?"))return;const token=prompt("Studio admin token (STUDIO_ADMIN_TOKEN):");if(!token)return;try{const r=await fetch("/api/providers/"+encodeURIComponent(b.dataset.remove),{method:"DELETE",headers:{"Authorization":"Bearer "+token}}),d=await r.json();if(!r.ok)throw Error(d.detail||"Delete failed");await loadProviders()}catch(err){alert(err.message)}};
 $("#clearCipher").onclick=()=>{$("#cipherInput").value="";$("#cipherOutput").value="";$("#cipherStatus").textContent=""};
 $("#decode").onclick=async()=>{try{const r=await fetch("/api/decode/mgconcept",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payload:$("#cipherInput").value.trim()})}),d=await r.json();if(!r.ok)throw Error(d.detail||"Decode failed");$("#cipherOutput").value=d.decoded;$("#cipherStatus").textContent="Decoded successfully (server-side)"}catch(e){$("#cipherOutput").value="";$("#cipherStatus").textContent="Decode failed: "+e.message}};
-loadProviders();update();
+
+let mgSessionId="";
+async function mgRequest(path,body){
+ const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+ const d=await r.json();if(!r.ok)throw Error(d.detail||"Request failed");return d;
+}
+function mgStatus(message){$("#mgSessionStatus").textContent=message}
+$("#mgLogin").onclick=async()=>{
+ const email=$("#mgEmail").value.trim(),password=$("#mgPassword").value;
+ if(!email||!password){mgStatus("Enter your account email/phone and password.");return}
+ $("#mgLogin").disabled=true;mgStatus("Signing in securely…");
+ try{
+  const d=await mgRequest("/api/adapters/mgconcept/login",{email,password});
+  mgSessionId=d.session_id;$("#mgPassword").value="";
+  const b=await mgRequest("/api/adapters/mgconcept/batches",{session_id:mgSessionId});
+  $("#mgBatch").innerHTML='<option value="">Select a batch…</option>'+b.batches.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.id)+'</option>').join("");
+  $("#mgBatch").disabled=false;$("#mgLogout").disabled=false;
+  $("#mgExtract").disabled=false;mgStatus("Signed in. "+b.batches.length+" batch(es) loaded. Session expires after 30 minutes of inactivity.");
+ }catch(e){mgSessionId="";mgStatus("Login failed: "+e.message)}
+ finally{$("#mgLogin").disabled=false}
+};
+$("#mgExtract").onclick=async()=>{
+ const batchId=$("#mgBatch").value;if(!mgSessionId||!batchId){$("#mgExtractStatus").textContent="Sign in and select a batch first.";return}
+ $("#mgExtract").disabled=true;$("#mgExtractStatus").textContent="Reading subjects, topics and resource links…";
+ try{
+  const d=await mgRequest("/api/adapters/mgconcept/extract",{session_id:mgSessionId,batch_id:batchId});
+  const got=(d.items||[]).map(x=>({name:x.name,url:x.url,type:x.type,subject:x.subject,topic:x.topic}));
+  items=items.concat(got);$("#batchName").value=d.batch?.name||"MGConcept Batch";$("#batchId").value=batchId;
+  update();view("batch");
+  $("#mgExtractStatus").textContent="Imported "+got.length+" links. "+(d.warnings?.length?d.warnings.length+" item(s) skipped; return to Provider Adapters for details.":"No decoding warnings.");
+ }catch(e){$("#mgExtractStatus").textContent="Extraction failed: "+e.message}
+ finally{$("#mgExtract").disabled=false}
+};
+$("#mgLogout").onclick=async()=>{
+ if(mgSessionId){try{await mgRequest("/api/adapters/mgconcept/logout",{session_id:mgSessionId})}catch(e){}}
+ mgSessionId="";$("#mgBatch").innerHTML='<option value="">Sign in first</option>';$("#mgBatch").disabled=true;
+ $("#mgLogout").disabled=true;$("#mgExtract").disabled=true;mgStatus("Signed out. Server-side session cleared.");
+};
+\nloadProviders();update();
