@@ -89,7 +89,7 @@ class StudioApiTests(unittest.TestCase):
                     ]})
                 raise AssertionError("Unexpected provider URL: " + url)
 
-        with patch.object(studio_adapters.requests, "Session", FakeSession):
+        with patch.object(studio_adapters.cloudscraper, "create_scraper", FakeSession):
             login = self.client.post("/api/adapters/mgconcept/login",
                                      json={"email": "user@example.in", "password": "not-saved"})
             self.assertEqual(login.status_code, 200)
