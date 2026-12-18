@@ -333,10 +333,6 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
         result = studio_extended_adapters.selectionway_login(username, password, token, user_id)
         return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
                                       result.get("token", ""), extra=result.get("extra", {})))
-    if False:
-        result = studio_extended_adapters.login(slug, username, password, token, provider_config or {}, user_id)
-        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
-                                      result.get("token", ""), extra=result.get("extra", {})))
     # Route only truly generic AppX entries through the host-configurable
     # adapter. Known AppX-family institutes retain their dedicated handlers
     # (including PenPencil, TeachX/RWA and ClassX mappings).
