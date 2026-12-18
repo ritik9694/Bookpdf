@@ -2,7 +2,7 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 let items=[],providers=[];
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const typ=u=>{const s=String(u).toLowerCase().split("?")[0];return s.includes(".pdf")||s.includes("pdf")?"pdf":(/\.m3u8|\.mp4|\.mpd|\/videos\//.test(s)?"video":"other")};
-function update(){const tgCount=$("#tgQueueCount");if(tgCount)tgCount.textContent=items.length+" ITEMS";const tgPublish=$("#tgPublish");if(tgPublish)tgPublish.disabled=items.length===0;const v=items.filter(x=>x.type==="video").length,p=items.filter(x=>x.type==="pdf").length;
+function update(){const tgCount=$("#tgQueueCount");if(tgCount)tgCount.textContent=items.length+" ITEMS";const tgPublish=$("#tgPublish");if(tgPublish)tgPublish.disabled=items.length===0 || ($("#tgConnection") && $("#tgConnection").textContent!=="CHANNEL READY");const v=items.filter(x=>x.type==="video").length,p=items.filter(x=>x.type==="pdf").length;
  $("#total").textContent=items.length;$("#videos").textContent=v;$("#pdfs").textContent=p;$("#others").textContent=items.length-v-p;$("#count").textContent=items.length+" ITEMS";
  const f=$("#filter").value,q=$("#search").value.toLowerCase(),a=items.map((x,i)=>({...x,i})).filter(x=>(f==="all"||x.type===f)&&(x.name+" "+x.url).toLowerCase().includes(q));
  $("#shown").textContent=a.length+" shown / "+items.length+" total";
@@ -86,6 +86,7 @@ function tgSetConnected(ok, message) {
  $("#tgCheckResult").textContent = message;
  $("#tgPublish").disabled = !ok || items.length === 0;
 }
+$("#tgChannel").oninput = () => tgSetConnected(false, "Channel changed. Check bot permissions again before publishing.");
 $("#tgCheck").onclick = async () => {
  const channel = $("#tgChannel").value.trim(), token = $("#tgAdminToken").value.trim();
  if (!token || !channel) { tgSetConnected(false, "Enter the Studio admin token and target channel."); return; }
