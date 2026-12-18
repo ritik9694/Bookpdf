@@ -9,6 +9,8 @@ import studio_api
 from fastapi.testclient import TestClient
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad
+from unittest.mock import patch
+import studio_adapters
 
 
 class StudioApiTests(unittest.TestCase):
@@ -50,6 +52,62 @@ class StudioApiTests(unittest.TestCase):
 
         deleted = self.client.delete("/api/providers/quantum-academy", headers=self.auth)
         self.assertEqual(deleted.status_code, 200)
+
+
+    def test_mgconcept_live_adapter_flow(self):
+        def encrypted(url):
+            iv = b"0123456789abcdef"
+            cipher = AES.new(b"638udh3829162018", AES.MODE_CBC, iv)
+            raw = base64.b64encode(cipher.encrypt(pad(url.encode(), AES.block_size))).decode()
+            return raw + ":" + base64.b64encode(iv).decode()
+
+        class FakeResponse:
+            status_code = 200
+            def __init__(self, payload):
+                self.payload = payload
+            def json(self):
+                return self.payload
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+            def post(self, url, **kwargs):
+                return FakeResponse({"data": {"userid": "u1", "token": "t1"}})
+            def get(self, url, params=None, **kwargs):
+                if url.endswith("/get/mycourse"):
+                    return FakeResponse({"data": [{"id": "b1", "course_name": "Demo batch"}]})
+                if url.endswith("/get/course_by_id"):
+                    return FakeResponse({"data": [{"course_name": "Demo batch"}]})
+                if url.endswith("/get/allsubjectfrmlivecourseclass"):
+                    return FakeResponse({"data": [{"subjectid": "s1", "subject_name": "Maths"}]})
+                if url.endswith("/get/alltopicfrmlivecourseclass"):
+                    return FakeResponse({"data": [{"topicid": "t1", "topic_name": "Algebra"}]})
+                if url.endswith("/get/livecourseclassbycoursesubtopconceptapiv3"):
+                    return FakeResponse({"data": [
+                        {"Title": "Lecture 1", "download_link": encrypted("https://cdn.example.in/lesson.m3u8"),
+                         "pdf_link": encrypted("https://cdn.example.in/notes.pdf")}
+                    ]})
+                raise AssertionError("Unexpected provider URL: " + url)
+
+        with patch.object(studio_adapters.requests, "Session", FakeSession):
+            login = self.client.post("/api/adapters/mgconcept/login",
+                                     json={"email": "user@example.in", "password": "not-saved"})
+            self.assertEqual(login.status_code, 200)
+            session_id = login.json()["session_id"]
+            batch_list = self.client.post("/api/adapters/mgconcept/batches",
+                                          json={"session_id": session_id})
+            self.assertEqual(batch_list.json()["batches"][0]["id"], "b1")
+            result = self.client.post("/api/adapters/mgconcept/extract",
+                                      json={"session_id": session_id, "batch_id": "b1"})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual([x["type"] for x in result.json()["items"]], ["video", "pdf"])
+            self.assertEqual(result.json()["items"][0]["url"], "https://cdn.example.in/lesson.m3u8")
+            logout = self.client.post("/api/adapters/mgconcept/logout",
+                                      json={"session_id": session_id})
+            self.assertTrue(logout.json()["ok"])
+            expired = self.client.post("/api/adapters/mgconcept/batches",
+                                       json={"session_id": session_id})
+            self.assertEqual(expired.status_code, 400)
 
     def test_mgconcept_decode_endpoint(self):
         key = b"638udh3829162018"
