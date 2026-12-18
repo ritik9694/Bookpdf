@@ -370,7 +370,7 @@
   {
     "name": "SelectionWay",
     "slug": "selectionway",
-    "adapter": "custom_rest",
+    "adapter": "selectionway",
     "base_url": "https://backend.opsolve.xyz",
     "login_path": "/api/v1/auth/v2/login-with-pin",
     "batches_path": "/api/v1/livecourse-content/{slug}",
@@ -380,8 +380,8 @@
       "video",
       "pdf"
     ],
-    "status": "configuration_only",
-    "notes": "Reference endpoints identified; Phone/PIN request schema and slug discovery need provider-specific live verification before activation."
+    "status": "web_api_ready",
+    "notes": "Dedicated Opsolve adapter. Phone/email + PIN or runtime JWT; purchased LiveCourse catalog and nested media URL extraction. Verify account entitlements and signed media with a live account."
   },
   {
     "name": "Graphy / Spayee",
