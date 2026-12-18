@@ -192,3 +192,174 @@ def extract(row: Any, batch_id: str) -> Dict[str, Any]:
     return {"title": title, "items": items, "warnings": warnings,
             "count": len(items), "video_count": sum(x["type"] == "video" for x in items),
             "pdf_count": sum(x["type"] == "pdf" for x in items)}
+
+
+# SelectionWay uses a separate Opsolve API and a user-owned runtime token.
+_SELECTIONWAY_BASES = (
+    "https://selectionskills.opsolve.xyz/api/v1",
+    "https://backend.opsolve.xyz/api/v1",
+)
+
+
+def _jwt_claims(token: str) -> Dict[str, Any]:
+    import base64, json
+    parts = str(token or "").removeprefix("Bearer ").strip().split(".")
+    if len(parts) != 3:
+        return {}
+    try:
+        raw = parts[1].replace("-", "+").replace("_", "/")
+        raw += "=" * (-len(raw) % 4)
+        value = json.loads(base64.b64decode(raw).decode("utf-8"))
+        return value if isinstance(value, dict) else {}
+    except Exception:
+        return {}
+
+
+def _selectionway_rows(payload: Any) -> List[Dict[str, Any]]:
+    if isinstance(payload, dict):
+        payload = payload.get("data", payload.get("courses", []))
+    if not isinstance(payload, list):
+        return []
+    out, seen = [], set()
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("type") or "LiveCourse") != "LiveCourse":
+            continue
+        slug = str(item.get("productSlug") or item.get("slug") or "").strip()
+        if not slug or slug.lower() in seen:
+            continue
+        seen.add(slug.lower())
+        out.append({"id": slug, "name": str(item.get("name") or item.get("title") or slug)})
+    return out
+
+
+def _selectionway_walk(value: Any, items: List[Dict[str, Any]], seen: set,
+                       subject: str = "", topic: str = "") -> None:
+    if len(items) >= 12000:
+        return
+    if isinstance(value, list):
+        for child in value:
+            _selectionway_walk(child, items, seen, subject, topic)
+        return
+    if not isinstance(value, dict):
+        return
+    here_subject = str(value.get("subjectName") or value.get("subject_name") or subject)
+    here_topic = str(value.get("name") or value.get("title") or value.get("folderName") or topic)
+    for key, child in value.items():
+        if isinstance(child, str) and child.startswith(("https://", "http://")):
+            low = (key + " " + child.split("?", 1)[0]).lower()
+            kind = "pdf" if "pdf" in low or low.endswith(".pdf") else "video"
+            url = child.strip()
+            if url not in seen:
+                seen.add(url)
+                items.append({"name": str(value.get("name") or value.get("title") or here_topic or "Resource")[:240],
+                              "url": url, "type": kind, "subject": here_subject, "topic": here_topic})
+        elif isinstance(child, (dict, list)):
+            _selectionway_walk(child, items, seen, here_subject, here_topic)
+
+
+def selectionway_login(username: str, password: str, token: str, user_id: str = "") -> Dict[str, Any]:
+    import requests
+    auth = str(token or "").removeprefix("Bearer ").strip()
+    identity = str(username or "").strip()
+    pin = str(password or "")
+    if not auth and "*" in identity and not pin:
+        identity, pin = identity.split("*", 1)
+    http = requests.Session()
+    http.headers.update({"Accept": "application/json, text/plain, */*",
+                         "User-Agent": "Mozilla/5.0 (compatible; BookpdfStudio/1.0)",
+                         "Origin": "https://selectionway.com", "Referer": "https://selectionway.com/"})
+    if not auth:
+        if not identity or not pin:
+            raise ValueError("SelectionWay ke liye phone/email + PIN ya existing JWT token chahiye.")
+        normalized = identity if "@" in identity else (''.join(c for c in identity if c.isdigit())[-10:])
+        if not normalized:
+            raise ValueError("Valid SelectionWay phone number or email enter karein.")
+        field = {"email": normalized} if "@" in normalized else {"phone_number": normalized}
+        errors = []
+        for base in _SELECTIONWAY_BASES:
+            try:
+                response = http.post(base + "/auth/v2/login-with-pin",
+                                     json={**field, "pin": pin},
+                                     headers={"Content-Type": "application/json"}, timeout=25)
+                data = _json(response, "SelectionWay login")
+                body = data.get("data") if isinstance(data.get("data"), dict) else {}
+                auth = str(body.get("token") or "")
+                if auth and str(data.get("status") or "").lower() == "success":
+                    break
+                errors.append(str(data.get("message") or "Login response did not include a token."))
+            except Exception as exc:
+                errors.append(str(exc)[:120])
+        if not auth:
+            raise ValueError("SelectionWay login failed: " + (errors[-1] if errors else "No supported response."))
+    claims = _jwt_claims(auth)
+    account_id = str(claims.get("sub") or claims.get("id") or user_id or "")
+    derived_uid = str(claims.get("userId") or claims.get("user_id") or
+                      (account_id.split("-")[0] if account_id else "") or user_id)
+    if not derived_uid:
+        derived_uid = str(user_id or "")
+    http.headers.update({"Authorization": "Bearer " + auth})
+    if derived_uid:
+        http.headers["userId"] = derived_uid
+    http.headers["Content-Type"] = "application/json"
+    return {"kind": "selectionway", "http": http, "token": auth,
+            "user_id": derived_uid, "extra": {"account_id": account_id, "base": _SELECTIONWAY_BASES[0]}}
+
+
+def selectionway_batches(row: Any) -> List[Dict[str, str]]:
+    errors = []
+    bases = [row.extra.get("base")] + [x for x in _SELECTIONWAY_BASES if x != row.extra.get("base")]
+    for base in bases:
+        try:
+            response = row.http.get(base + "/my-purchases", timeout=25)
+            data = _json(response, "SelectionWay purchased batches")
+            batches = _selectionway_rows(data)
+            if batches:
+                row.extra["base"] = base
+                return batches
+            # Empty purchases are a valid account response, do not silently swap identities.
+            if isinstance(data, dict) and isinstance(data.get("data"), list):
+                row.extra["base"] = base
+                return []
+        except Exception as exc:
+            errors.append(str(exc)[:120])
+    raise ValueError("SelectionWay batch list failed: " + (errors[-1] if errors else "No purchased LiveCourse batches found."))
+
+
+def selectionway_extract(row: Any, batch_id: str) -> Dict[str, Any]:
+    slug = str(batch_id).strip()
+    if not slug or "/" in slug or ".." in slug:
+        raise ValueError("Invalid SelectionWay course slug.")
+    base = row.extra.get("base") or _SELECTIONWAY_BASES[0]
+    profile = None
+    content = None
+    errors = []
+    bases = [base] + [x for x in _SELECTIONWAY_BASES if x != base]
+    for candidate in bases:
+        try:
+            p, c = row.http.get(candidate + "/livecourse/" + slug, timeout=25), row.http.get(
+                candidate + "/livecourse-content/" + slug, timeout=35)
+            profile = _json(p, "SelectionWay course profile") if p.status_code < 400 else None
+            content = _json(c, "SelectionWay course content")
+            base = candidate
+            row.extra["base"] = candidate
+            break
+        except Exception as exc:
+            errors.append(str(exc)[:120])
+    if content is None:
+        raise ValueError("SelectionWay course content failed: " + (errors[-1] if errors else "No content returned."))
+    payload = content.get("data", content) if isinstance(content, dict) else content
+    items: List[Dict[str, Any]] = []
+    _selectionway_walk(payload, items, set())
+    title = ""
+    if isinstance(profile, dict):
+        body = profile.get("data") if isinstance(profile.get("data"), dict) else profile
+        title = str(body.get("name") or body.get("title") or "")
+    warnings = []
+    if not items:
+        warnings.append("SelectionWay returned folder metadata but no direct media URLs; this batch may require additional nested folder resolution.")
+    return {"batch": {"id": slug, "name": title or slug}, "items": items,
+            "warnings": warnings, "count": len(items),
+            "video_count": sum(x["type"] == "video" for x in items),
+            "pdf_count": sum(x["type"] == "pdf" for x in items)}
