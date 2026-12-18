@@ -81,6 +81,7 @@ function renderWebProviderOptions(){
 }
 function webProviderFields(){
  const slug=$("#webProvider").value, p=providers.find(x=>x.slug===slug), mode=p?.auth_mode||"login_token";
+ $("#webBaseWrap").hidden=slug!=="appx-universal";
  const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
  $("#webTokenWrap").hidden=!tokenOnly;
  $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
@@ -109,7 +110,8 @@ $("#webLogin").onclick=async()=>{
  if(needsToken&&!token){webStatus("Paste the provider access token.");return}
  $("#webLogin").disabled=true;webStatus("Connecting securely…");
  try{
-  const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token});
+  const base_url=slug==="appx-universal"?$("#webBaseUrl").value.trim():"";
+  const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token,base_url});
   webSessionId=d.session_id;$("#webPassword").value="";$("#webToken").value="";
   const b=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/batches",{session_id:webSessionId});
   $("#webBatch").innerHTML='<option value="">Select a batch…</option>'+(b.batches||[]).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.id)+'</option>').join("");
