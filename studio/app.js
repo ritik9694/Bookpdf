@@ -18,7 +18,7 @@ $("#import").onclick=()=>$("#file").click();$("#file").onchange=async e=>{try{co
 function manifest(){return{schemaVersion:1,batch:{name:$("#batchName").value,id:$("#batchId").value,description:$("#description").value},items,total:items.length,generatedAt:new Date().toISOString()}}
 function save(name,data,type){const a=document.createElement("a"),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
 $("#json").onclick=()=>save("batch-manifest.json",JSON.stringify(manifest(),null,2),"application/json");$("#txt").onclick=()=>save("batch-links.txt",items.map(x=>x.name+":"+x.url).join("\n"),"text/plain");
-async function loadProviders(){try{const r=await fetch("/api/providers");if(!r.ok)throw Error("API "+r.status);const d=await r.json();providers=d.providers||[];renderProviders();$("#apiStatus").textContent="Connected · "+providers.length+" institutes"}catch(e){$("#apiStatus").textContent="API offline · run the Studio server to manage institutes";$("#providerList").innerHTML='<div class="notice"><b>Server not connected</b><span>Start with: uvicorn studio_api:app --host 0.0.0.0 --port 8000</span></div>'}}
+async function loadProviders(){try{const r=await fetch("/api/providers");if(!r.ok)throw Error("API "+r.status);const d=await r.json();providers=d.providers||[];renderProviders();renderWebProviderOptions();webProviderFields();$("#apiStatus").textContent="Connected · "+providers.length+" institutes"}catch(e){$("#apiStatus").textContent="API offline · run the Studio server to manage institutes";$("#providerList").innerHTML='<div class="notice"><b>Server not connected</b><span>Start with: uvicorn studio_api:app --host 0.0.0.0 --port 8000</span></div>'}}
 function renderProviders(){const badge=p=>p.status==="web_api_ready"?"WEB API READY":p.status==="existing_telegram"?"TELEGRAM HANDLER · WEB API NOT WIRED":"CONFIGURATION ONLY";
  $("#providerList").innerHTML=providers.length?providers.map(p=>'<article class="provider"><div class="providerTop"><b>'+esc(p.name)+'</b><span class="providerState">'+esc(badge(p))+'</span></div><p>'+esc(p.notes||p.adapter)+'</p><small>'+esc(p.adapter.toUpperCase())+' · '+esc(p.slug)+'</small><button class="removeProvider" data-remove="'+esc(p.slug)+'">Remove</button></article>').join(""):'<div class="empty">No institutes registered yet.</div>'}
 $("#addProvider").onclick=()=>$("#providerForm").hidden=!$("#providerForm").hidden;
@@ -73,11 +73,18 @@ $("#mgLogout").onclick=async()=>{
 let webSessionId="";
 const webTokenOnly=new Set(["physics-wallah","khan-gs","classplus"]);
 function webStatus(s){$("#webSessionStatus").textContent=s}
+function renderWebProviderOptions(){
+ const select=$("#webProvider"),known=new Set([...select.options].map(o=>o.value));
+ providers.filter(p=>p.adapter==="custom_rest"&&!known.has(p.slug)).forEach(p=>{
+  const opt=document.createElement("option");opt.value=p.slug;opt.textContent=p.name+" · Custom REST";select.appendChild(opt);
+ });
+}
 function webProviderFields(){
- const slug=$("#webProvider").value, tokenOnly=webTokenOnly.has(slug);
+ const slug=$("#webProvider").value, p=providers.find(x=>x.slug===slug), mode=p?.auth_mode||"login_token";
+ const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
  $("#webTokenWrap").hidden=!tokenOnly;
- $("#webUsernameWrap").hidden=slug==="classplus";
- $("#webPasswordWrap").hidden=tokenOnly;
+ $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
+ $("#webPasswordWrap").hidden=tokenOnly||noAuth;
  $("#webToken").placeholder=slug==="classplus"?"Classplus x-access-token": "Existing bearer/access token";
 }
 async function webRequest(path,body){
@@ -94,8 +101,11 @@ webProviderFields();
 $("#webLogin").onclick=async()=>{
  const slug=$("#webProvider").value,username=$("#webUsername").value.trim(),
        password=$("#webPassword").value,token=$("#webToken").value.trim();
- if(!webTokenOnly.has(slug)&&(!username||!password)){webStatus("Enter your account login details.");return}
- if(webTokenOnly.has(slug)&&!token){webStatus("Paste the provider access token.");return}
+ const cfg=providers.find(x=>x.slug===slug), mode=cfg?.auth_mode||"login_token";
+ const needsToken=webTokenOnly.has(slug)||mode==="bearer"||mode==="header";
+ const needsCredentials=!needsToken&&mode!=="none";
+ if(needsCredentials&&(!username||!password)){webStatus("Enter your account login details.");return}
+ if(needsToken&&!token){webStatus("Paste the provider access token.");return}
  $("#webLogin").disabled=true;webStatus("Connecting securely…");
  try{
   const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token});
