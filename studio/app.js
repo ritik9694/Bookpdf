@@ -14,7 +14,7 @@ $("#parse").onclick=parse;$("#clearSource").onclick=()=>$("#source").value="";$(
 $("#rows").onclick=e=>{const b=e.target.closest("[data-del]");if(b){items.splice(+b.dataset.del,1);update()}};
 $("#clearBatch").onclick=()=>{if(confirm("Clear all batch items?")){items=[];update()}};
 $("#sample").onclick=()=>{items=[{name:"Sample lecture",url:"https://cdn.example.com/lesson/master.m3u8",type:"video"},{name:"Class notes",url:"https://cdn.example.com/notes.pdf",type:"pdf"}];$("#batchName").value="Studio Demo Batch";$("#batchId").value="DEMO-001";update();view("batch")};
-$("#import").onclick=()=>$("#file").click();$("#file").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text()),a=Array.isArray(d)?d:(d.items||[]);items=a.map((x,i)=>{const u=x.url||x.link||x.download_link||"";return{name:x.name||x.title||"Resource "+(i+1),url:u,type:x.type||typ(u)}}).filter(x=>x.url);if(d.batch){$("#batchName").value=d.batch.name||"Imported Batch";$("#batchId").value=d.batch.id||"";$("#description").value=d.batch.description||""}update();alert("Imported "+items.length+" items")}catch(err){alert("Invalid JSON: "+err.message)}e.target.value=""};
+$("#import").onclick=()=>$("#file").click();$("#file").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text()),a=Array.isArray(d)?d:(d.items||[]);items=a.map((x,i)=>{const u=x.url||x.link||x.download_link||"";return{name:x.name||x.title||"Resource "+(i+1),url:u,type:x.type||typ(u),headers:x.headers||undefined,mime_type:x.mime_type||undefined}}).filter(x=>x.url);if(d.batch){$("#batchName").value=d.batch.name||"Imported Batch";$("#batchId").value=d.batch.id||"";$("#description").value=d.batch.description||""}update();alert("Imported "+items.length+" items")}catch(err){alert("Invalid JSON: "+err.message)}e.target.value=""};
 function manifest(){return{schemaVersion:1,batch:{name:$("#batchName").value,id:$("#batchId").value,description:$("#description").value},items,total:items.length,generatedAt:new Date().toISOString()}}
 function save(name,data,type){const a=document.createElement("a"),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
 $("#json").onclick=()=>save("batch-manifest.json",JSON.stringify(manifest(),null,2),"application/json");$("#txt").onclick=()=>save("batch-links.txt",items.map(x=>x.name+":"+x.url).join("\n"),"text/plain");
@@ -55,7 +55,7 @@ $("#mgExtract").onclick=async()=>{
  $("#mgExtract").disabled=true;$("#mgExtractStatus").textContent="Reading subjects, topics and resource links…";
  try{
   const d=await mgRequest("/api/adapters/mgconcept/extract",{session_id:mgSessionId,batch_id:batchId});
-  const got=(d.items||[]).map(x=>({name:x.name,url:x.url,type:x.type,subject:x.subject,topic:x.topic}));
+  const got=(d.items||[]).map(x=>({name:x.name,url:x.url,type:x.type,subject:x.subject,topic:x.topic,headers:x.headers||undefined,mime_type:x.mime_type||undefined}));
   items=items.concat(got);$("#batchName").value=d.batch?.name||"MGConcept Batch";$("#batchId").value=batchId;
   update();view("batch");
   $("#mgExtractStatus").textContent="Imported "+got.length+" links. "+(d.warnings?.length?d.warnings.length+" item(s) skipped; return to Provider Adapters for details.":"No decoding warnings.");
