@@ -116,7 +116,8 @@ $("#webLogin").onclick=async()=>{
  $("#webLogin").disabled=true;webStatus("Connecting securely…");
  try{
   const base_url=(slug==="appx-universal"||slug==="parmar-academy")?$("#webBaseUrl").value.trim():"";
-  const user_id=$("#webUserId").value.trim();\n  const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token,base_url,user_id});
+  const user_id=$("#webUserId").value.trim();
+  const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token,base_url,user_id});
   webSessionId=d.session_id;$("#webPassword").value="";$("#webToken").value="";
   const b=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/batches",{session_id:webSessionId});
   $("#webBatch").innerHTML='<option value="">Select a batch…</option>'+(b.batches||[]).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.id)+'</option>').join("");
