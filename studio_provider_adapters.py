@@ -133,29 +133,53 @@ def _item(items: list, name: Any, url: Any, kind: str, **meta: Any) -> None:
 
 
 def _decrypt_appx(value: Any) -> str:
+    """Decode AppX media URLs in fixed-IV or IV-prefixed AES-CBC form."""
     raw = str(value or "").strip()
     if not raw:
         return ""
-    if _safe_url(raw):
-        return raw
-    # MGConcept uses ciphertext:base64(IV); the other AppX/ClassX handlers use
-    # base64(AES-CBC ciphertext) with the fixed IV shown in the upstream plugins.
-    try:
+    direct = _safe_url(raw)
+    if direct:
+        return direct
+
+    def decode64(part: str) -> bytes:
+        compact = str(part or "").strip().replace(" ", "+")
+        compact += "=" * (-len(compact) % 4)
+        return base64.b64decode(compact.encode("ascii"), altchars=b"-_", validate=False)
+
+    candidates = []
+    if ":" in raw:
         encrypted, iv64 = raw.rsplit(":", 1)
-        iv = base64.b64decode(iv64, validate=True)
-        cipher_text = base64.b64decode(encrypted, validate=True)
-        if len(iv) == AES.block_size and cipher_text and len(cipher_text) % AES.block_size == 0:
-            plain = unpad(AES.new(APPX_KEY, AES.MODE_CBC, iv).decrypt(cipher_text), AES.block_size)
-            return _safe_url(plain.decode("utf-8"))
-    except Exception:
-        pass
+        try:
+            iv, ciphertext = decode64(iv64), decode64(encrypted)
+            if len(iv) == AES.block_size and ciphertext and len(ciphertext) % AES.block_size == 0:
+                candidates.append((ciphertext, iv))
+        except Exception:
+            pass
     try:
-        cipher_text = base64.b64decode(raw, validate=True)
-        if cipher_text and len(cipher_text) % AES.block_size == 0:
-            plain = unpad(AES.new(APPX_KEY, AES.MODE_CBC, APPX_IV).decrypt(cipher_text), AES.block_size)
-            return _safe_url(plain.decode("utf-8"))
+        ciphertext = decode64(raw)
+        if ciphertext and len(ciphertext) % AES.block_size == 0:
+            candidates.append((ciphertext, APPX_IV))
     except Exception:
         pass
+
+    for ciphertext, iv in candidates:
+        try:
+            plain = unpad(AES.new(APPX_KEY, AES.MODE_CBC, iv).decrypt(ciphertext), AES.block_size)
+            url = _safe_url(plain.decode("utf-8").strip())
+            if url:
+                return url
+        except Exception:
+            continue
+    return ""
+
+
+def _appx_value(item: Dict[str, Any], *names: str) -> Any:
+    """Read AppX payload fields case-insensitively across host variants."""
+    indexed = {str(key).lower(): value for key, value in item.items()}
+    for name in names:
+        value = indexed.get(name.lower())
+        if value not in (None, ""):
+            return value
     return ""
 
 
@@ -238,36 +262,68 @@ def _vidyagram_catalog(row: ProviderSession) -> List[Dict[str, Any]]:
             for x in rows if _vidyagram_id(x)]
 
 
-def _appx_universal_login(slug, username, password, token, provider_config):
+def _appx_universal_login(slug, username, password, token, provider_config, user_id=""):
     base = str((provider_config or {}).get("base_url") or "").strip().rstrip("/")
     parsed = urlparse(base)
     if not base.startswith("https://") or not parsed.hostname or parsed.path not in ("", "/") or parsed.query:
         raise ValueError("Enter an HTTPS institute API origin without a path.")
     http = cloudscraper.create_scraper()
-    headers = {"Client-Service":"Appx","Auth-Key":"appxapi","User-ID":"-2","Authorization":"","User_app_category":"","Language":"en","Content-Type":"application/x-www-form-urlencoded","User-Agent":"okhttp/4.9.1","Accept-Encoding":"gzip, deflate"}
-    auth = token.strip().removeprefix("Bearer ").strip(); uid = "-2"
+    headers = {
+        "Client-Service": "Appx", "Auth-Key": "appxapi", "User-ID": "-2",
+        "Authorization": "", "User_app_category": "", "Language": "en",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": "okhttp/4.9.1", "Accept-Encoding": "gzip, deflate",
+    }
+    auth = str(token or "").strip().removeprefix("Bearer ").strip()
+    uid = str(user_id or "").strip() or "-2"
     if not auth:
-        identity, secret = username.strip(), password
-        if "*" in identity and not secret: identity, secret = identity.split("*", 1)
-        if not identity or not secret: raise ValueError("Enter ID*Password or an access token.")
-        last = None
-        for path in ("/post/login", "/post/userLogin"):
+        identity, secret = str(username or "").strip(), password
+        if "*" in identity and not secret:
+            identity, secret = identity.split("*", 1)
+        if not identity or not secret:
+            raise ValueError("Enter ID*Password or an access token.")
+        errors = []
+        for path in ("/post/userLogin", "/post/login"):
             try:
-                data = _json(http.post(base+path, data={"email":identity,"password":secret}, headers=headers, timeout=(8,25)), "AppX login").get("data") or {}
-                uid = str(data.get("userid") or data.get("user_id") or ""); auth = str(data.get("token") or data.get("auth_token") or "")
-                if uid and auth: break
-                last = ValueError("Login response did not contain userid and token.")
-            except Exception as exc: last = exc
-        if not uid or not auth: raise ValueError(str(last or "AppX login failed.")[:200])
+                response = http.post(base + path, data={"email": identity, "password": secret},
+                                     headers=headers, timeout=(8, 25))
+                payload = _json(response, "AppX login")
+                data = payload.get("data") or payload.get("result") or payload
+                if not isinstance(data, dict):
+                    raise ValueError("Login response did not contain an account object.")
+                candidate_uid = (data.get("userid") or data.get("user_id") or
+                                 data.get("userId") or data.get("id") or "")
+                candidate_auth = (data.get("token") or data.get("auth_token") or
+                                  data.get("access_token") or data.get("authToken") or "")
+                if candidate_uid and candidate_auth:
+                    uid, auth = str(candidate_uid), str(candidate_auth)
+                    break
+                errors.append("Login response did not contain both user ID and token.")
+            except Exception as exc:
+                errors.append(str(exc)[:120])
+        if not auth:
+            raise ValueError("AppX login failed: " + (errors[-1] if errors else "no supported login response"))
     else:
         try:
-            part=auth.split(".")[1]; part += "="*(-len(part)%4); claims=json.loads(base64.urlsafe_b64decode(part.encode()).decode())
-            uid=str(claims.get("userid") or claims.get("user_id") or claims.get("userId") or "-2")
-        except Exception: uid="-2"
-    http.headers.update({"Client-Service":"Appx","Auth-Key":"appxapi","User-ID":uid,"Authorization":auth,"User_app_category":"","Language":"en","User-Agent":"okhttp/4.9.1"})
-    return _store(ProviderSession(slug,"appx_universal",http,uid,auth,extra={"base":base,"conceptid":"1"}))
+            part = auth.split(".")[1]
+            part += "=" * (-len(part) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(part.encode()).decode())
+            uid = str(claims.get("userid") or claims.get("user_id") or
+                      claims.get("userId") or user_id or "-2")
+        except Exception:
+            uid = str(user_id or "-2")
+    http.headers.update({
+        "Client-Service": "Appx", "Auth-Key": "appxapi", "User-ID": uid,
+        "Authorization": auth, "User_app_category": "", "Language": "en",
+        "User-Agent": "okhttp/4.9.1",
+    })
+    return _store(ProviderSession(
+        slug, "appx_universal", http, uid, auth,
+        extra={"base": base, "provider_config": dict(provider_config or {})},
+    ))
 
-def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+
+def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None, user_id: str = "") -> Dict[str, Any]:
     # Route only truly generic AppX entries through the host-configurable
     # adapter. Known AppX-family institutes retain their dedicated handlers
     # (including PenPencil, TeachX/RWA and ClassX mappings).
@@ -275,7 +331,7 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
                     ((provider_config or {}).get("adapter") == "appx" and
                      slug not in PENPENCIL and slug not in RWA and slug not in CLASSX))
     if generic_appx:
-        return _appx_universal_login(slug, username, password, token, provider_config)
+        return _appx_universal_login(slug, username, password, token, provider_config, user_id)
     if slug == "vidyagram":
         http = requests.Session()
         http.headers.update({"Origin": "https://www.vidyagram.online",
