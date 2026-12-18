@@ -13,7 +13,7 @@
       "pdf"
     ],
     "status": "web_api_ready",
-    "notes": "Live Studio adapter: login, batch listing and video/PDF URL manifest extraction."
+    "notes": "Live Studio adapter: login, batch listing and video/PDF URL manifest extraction. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "TeachX / Rojgar with Ankit",
@@ -28,8 +28,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/txt.py supports selected TeachX/AppX institute hosts."
+    "status": "web_api_ready",
+    "notes": "Existing plugins/txt.py supports selected TeachX/AppX institute hosts. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "Physics Wallah",
@@ -44,8 +44,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/pw.py handler."
+    "status": "web_api_ready",
+    "notes": "Existing plugins/pw.py handler. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "CareerWill",
@@ -60,8 +60,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/cw.py handler."
+    "status": "web_api_ready",
+    "notes": "Existing plugins/cw.py handler. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "Classplus",
@@ -76,8 +76,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/cp.py handler."
+    "status": "web_api_ready",
+    "notes": "Existing plugins/cp.py handler. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "E1 Coaching",
@@ -92,8 +92,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/e1.py handler."
+    "status": "web_api_ready",
+    "notes": "Existing plugins/e1.py handler. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "Exampur",
@@ -108,8 +108,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/exampur.py handler."
+    "status": "web_api_ready",
+    "notes": "Existing plugins/exampur.py handler. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "Ocean Gurukul",
@@ -124,8 +124,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/ocean.py handler."
+    "status": "web_api_ready",
+    "notes": "Existing plugins/ocean.py handler. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "Winners Institute",
@@ -140,8 +140,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/winners.py handler."
+    "status": "web_api_ready",
+    "notes": "Existing plugins/winners.py handler. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "Vidya Bihar",
@@ -156,8 +156,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/vidya.py handler."
+    "status": "web_api_ready",
+    "notes": "Existing plugins/vidya.py handler. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "Khan GS",
@@ -172,8 +172,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/khan.py handler."
+    "status": "web_api_ready",
+    "notes": "Existing plugins/khan.py handler. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "RG Vikramjeet",
@@ -188,8 +188,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/rjvikramjeet.py handler."
+    "status": "web_api_ready",
+    "notes": "Existing plugins/rjvikramjeet.py handler. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "Samyak IAS",
@@ -204,8 +204,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/sam.py handler."
+    "status": "web_api_ready",
+    "notes": "Existing plugins/sam.py handler. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
   },
   {
     "name": "Chandra",
@@ -220,7 +220,39 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing handler referenced by existing bot workflow; confirm plugin module on deployment."
+    "status": "web_api_ready",
+    "notes": "Existing handler referenced by existing bot workflow; confirm plugin module on deployment. Unified web login, batch listing and extraction adapter added; verify with a live account before production use."
+  },
+  {
+    "name": "The Last Exam",
+    "slug": "the-last-exam",
+    "adapter": "appx",
+    "base_url": "https://lastexamapi.teachx.in",
+    "login_path": "/post/login",
+    "batches_path": "/get/mycourse",
+    "contents_path": "/get/livecourseclassbycoursesubtopconceptapiv3",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "TeachX/AppX RWA login and course extraction."
+  },
+  {
+    "name": "The Mission Institute",
+    "slug": "mission-institute",
+    "adapter": "appx",
+    "base_url": "https://missionapi.appx.co.in",
+    "login_path": "/post/login",
+    "batches_path": "/get/mycourse",
+    "contents_path": "/get/livecourseclassbycoursesubtopconceptapiv3",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "TeachX/AppX RWA login and course extraction."
   }
 ]
