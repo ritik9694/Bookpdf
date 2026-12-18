@@ -252,8 +252,8 @@
       "video",
       "pdf"
     ],
-    "status": "configuration_only",
-    "notes": "Chandra chapter/video extraction adapter added; set CHANDRA_APP_AUTH on the server before use."
+    "status": "web_api_ready",
+    "notes": "Existing dedicated Chandra login, paid-video course listing and Base64 YouTube ID extraction. Requires server-side CHANDRA_APP_AUTH; live account verification pending."
   },
   {
     "name": "The Last Exam",
@@ -302,5 +302,149 @@
     ],
     "status": "web_api_ready",
     "notes": "Dedicated authenticated adapter. Email/mobile + password or runtime bearer token; active catalog, folder traversal and e-books. Verify signed media URLs with a live account."
+  },
+  {
+    "name": "Khan Global Studies (KGS)",
+    "slug": "kgs",
+    "adapter": "kgs",
+    "base_url": "https://api.khanglobalstudies.com",
+    "login_path": "/cms/all-courses?medium=0",
+    "batches_path": "/cms/all-courses?medium=0",
+    "contents_path": "/v1/courses/{batch_id}",
+    "auth_mode": "none",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "Public catalog adapter: lists KGS CMS courses and resolves course/video details into direct HLS/PDF URLs. Live catalog response shape still needs smoke-test verification."
+  },
+  {
+    "name": "Moodle LMS",
+    "slug": "moodle",
+    "adapter": "moodle",
+    "base_url": "",
+    "login_path": "/login/token.php",
+    "batches_path": "/webservice/rest/server.php · core_enrol_get_users_courses",
+    "contents_path": "/webservice/rest/server.php · core_course_get_contents",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "Standard Moodle Mobile Web Service login or existing token; enrolled course listing and section/module/file extraction. Enter the Moodle HTTPS portal URL."
+  },
+  {
+    "name": "VideoCrypt",
+    "slug": "videocrypt",
+    "adapter": "videocrypt",
+    "base_url": "https://appapi.videocrypt.in",
+    "login_path": "/data_model/master_hit/get_app_details",
+    "batches_path": "/data_model/course/get_courses",
+    "contents_path": "/data_model/course/get_master_data",
+    "auth_mode": "header",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "VideoCrypt family adapter. Requires account-owned JWT and User ID; app ID selected automatically (166 generic VideoCrypt, 655 Study LAB). Live API/encrypted payload verification pending."
+  },
+  {
+    "name": "Study LAB",
+    "slug": "studylab",
+    "adapter": "videocrypt",
+    "base_url": "https://appapi.videocrypt.in",
+    "login_path": "/data_model/master_hit/content",
+    "batches_path": "/data_model/course/get_courses",
+    "contents_path": "/data_model/course_deprecated/get_course_detail",
+    "auth_mode": "header",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "VideoCrypt family adapter. Requires account-owned JWT and User ID; app ID selected automatically (166 generic VideoCrypt, 655 Study LAB). Live API/encrypted payload verification pending."
+  },
+  {
+    "name": "SelectionWay",
+    "slug": "selectionway",
+    "adapter": "selectionway",
+    "base_url": "https://backend.opsolve.xyz",
+    "login_path": "/api/v1/auth/v2/login-with-pin",
+    "batches_path": "/api/v1/livecourse-content/{slug}",
+    "contents_path": "/api/v1/livecourse-content/{slug}",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "Dedicated Opsolve adapter. Phone/email + PIN or runtime JWT; purchased LiveCourse catalog and nested media URL extraction. Verify account entitlements and signed media with a live account."
+  },
+  {
+    "name": "Graphy / Spayee",
+    "slug": "graphy",
+    "adapter": "graphy",
+    "base_url": "",
+    "login_path": "/s/authenticate · /t/api/learner/login",
+    "batches_path": "/s/courses · /public/v1/products",
+    "contents_path": "/s/courses/{id}/items · /t/api/learner/courses/{id}/items",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "Dedicated learner-session adapter; accepts portal URL and credentials, session cookie/JWT, or tenant MID|API key. Tenant-specific response fields may need smoke-test adjustments."
+  },
+  {
+    "name": "Zoho TrainerCentral",
+    "slug": "trainercentral",
+    "adapter": "trainercentral",
+    "base_url": "",
+    "login_path": "/accounts/p/{zaid}/signin/v2/lookup · /primary/{id}/password",
+    "batches_path": "/showtime/api/v4/viewer/courses.json",
+    "contents_path": "/showtime/api/v4/viewer/attendcourse.json → tenant CDN resolver",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "Dedicated Zoho IAM/portal adapter. Supports tenant portal URL, email/password or existing session cookie/JWT; tenant-specific CSRF and CDN resolver fields need live verification."
+  },
+  {
+    "name": "Rojgar With Ankit",
+    "slug": "rojgar-with-ankit",
+    "adapter": "appx",
+    "base_url": "https://rozgarapinew.teachx.in",
+    "login_path": "/post/login",
+    "batches_path": "/get/mycourse",
+    "contents_path": "/get/livecourseclassbycoursesubtopconceptapiv3",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "Uses existing RWA/TeachX session adapter. Reference also lists phone OTP API; OTP workflow is not yet wired into the web workbench."
+  },
+  {
+    "name": "Utkarsh / E-Utkarsh",
+    "slug": "utkarsh",
+    "adapter": "utkarsh",
+    "base_url": "https://e-utkarsh.com",
+    "login_path": "/web/Auth/login",
+    "batches_path": "/web/Profile/my_course",
+    "contents_path": "encrypted course payload",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "web_api_ready",
+    "notes": "Dedicated CSRF/cookie login and encrypted response parser. Configure UTK_AES_KEY and UTK_AES_IV on server; no embedded private cipher key. Live response shape requires verification."
   }
 ]

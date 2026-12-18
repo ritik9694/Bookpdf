@@ -54,7 +54,7 @@ class TelegramPublishIn(TelegramChannelIn):
 class ProviderIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z0-9][a-z0-9-]*$")
-    adapter: str = Field(pattern=r"^(appx|classplus|classx|custom_rest|manual)$")
+    adapter: str = Field(pattern=r"^(appx|classplus|classx|custom_rest|manual|moodle|kgs|selectionway|videocrypt)$")
     base_url: str = Field(default="", max_length=300)
     login_path: str = Field(default="", max_length=200)
     batches_path: str = Field(default="", max_length=200)
@@ -237,6 +237,7 @@ class ProviderLoginIn(BaseModel):
     password: str = Field(default="", max_length=256)
     token: str = Field(default="", max_length=4096)
     base_url: str = Field(default="", max_length=300)
+    user_id: str = Field(default="", max_length=120)
 
 
 class ProviderSessionIn(BaseModel):
@@ -253,8 +254,8 @@ def provider_login(slug: str, payload: ProviderLoginIn):
         raise HTTPException(400, "Use the MGConcept login panel.")
     try:
         config = next((row for row in _read() if row.get("slug") == slug), None)
-        if ((slug == "appx-universal") or ((config or {}).get("adapter") == "appx")) and payload.base_url: config = {**(config or {}), "base_url": payload.base_url}
-        return studio_provider_adapters.login(slug, payload.username, payload.password, payload.token, config)
+        if (((slug == "appx-universal") or ((config or {}).get("adapter") == "appx") or slug in ("moodle", "graphy", "trainercentral", "utkarsh")) and payload.base_url): config = {**(config or {}), "base_url": payload.base_url}
+        return studio_provider_adapters.login(slug, payload.username, payload.password, payload.token, config, payload.user_id)
     except Exception as exc:
         raise HTTPException(400, str(exc)[:300])
 

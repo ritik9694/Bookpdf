@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [master]
   push:
-    branches: [studio-ui]
+    branches: [studio-ui, universal-appx-parity]
 
 jobs:
   validate:
@@ -20,7 +20,7 @@ jobs:
       - name: Install Studio test dependencies
         run: python -m pip install "fastapi>=0.110,<1" "uvicorn>=0.27,<1" pycryptodome httpx requests cloudscraper
       - name: Compile Python modules
-        run: python -m py_compile studio_api.py studio_adapters.py studio_provider_adapters.py telegram_publisher.py run_services.py config.py main.py
+        run: python -m py_compile studio_api.py studio_adapters.py studio_provider_adapters.py studio_extended_adapters.py telegram_publisher.py run_services.py config.py main.py
       - name: Validate provider registry
         run: |
           python - <<'PY'

@@ -70,26 +70,29 @@ $("#mgLogout").onclick=async()=>{
 
 
 /* Unified web provider adapter workbench */
-let webSessionId="";
+let webSessionId="", appxValidTokens=[];
 const webTokenOnly=new Set(["physics-wallah","khan-gs","classplus"]);
 function webStatus(s){$("#webSessionStatus").textContent=s}
 function renderWebProviderOptions(){
  const select=$("#webProvider"),known=new Set([...select.options].map(o=>o.value));
- providers.filter(p=>(p.adapter==="custom_rest"||p.adapter==="vidyagram")&&!known.has(p.slug)).forEach(p=>{
-  const opt=document.createElement("option");opt.value=p.slug;opt.textContent=p.name+" · Custom REST";select.appendChild(opt);
+ providers.filter(p=>p.status==="web_api_ready"&&(p.adapter==="custom_rest"||p.adapter==="vidyagram"||p.adapter==="moodle"||p.adapter==="kgs"||p.adapter==="selectionway"||p.adapter==="videocrypt")&&!known.has(p.slug)).forEach(p=>{
+  const opt=document.createElement("option");opt.value=p.slug;opt.textContent=p.name+" · "+(p.adapter==="moodle"?"Moodle":p.adapter==="kgs"?"KGS":p.adapter==="selectionway"?"SelectionWay":p.adapter==="videocrypt"?"VideoCrypt":"Custom REST");select.appendChild(opt);
  });
 }
 function webProviderFields(){
  const slug=$("#webProvider").value, p=providers.find(x=>x.slug===slug), mode=p?.auth_mode||"login_token";
  const appx=slug==="appx-universal"||slug==="parmar-academy";
- $("#webBaseWrap").hidden=!appx;
+ $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
+ $("#webBaseUrl").placeholder=slug==="moodle"?"https://your-moodle-domain.com":slug==="graphy"?"https://your-graphy-portal.com":slug==="trainercentral"?"https://your-trainercentral-portal.com":slug==="utkarsh"?"https://e-utkarsh.com":"https://institute-api-origin.com";
+ $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
+ $("#webUserIdWrap").hidden=!(appx||slug==="selectionway"||slug==="videocrypt");
  $("#appxTokenFileWrap").hidden=!appx;
- if(appx) $("#webBaseUrl").value=p?.base_url||"";
+ if(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh") $("#webBaseUrl").value=p?.base_url||"";
  const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
- $("#webTokenWrap").hidden=!(tokenOnly||appx);
+ $("#webTokenWrap").hidden=!(tokenOnly||appx||slug==="selectionway"||slug==="videocrypt"||slug==="graphy"||slug==="trainercentral");
  $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
  $("#webPasswordWrap").hidden=tokenOnly||noAuth;
- $("#webToken").placeholder=appx?"Optional AppX bearer token":"Existing bearer/access token";
+ $("#webToken").placeholder=appx?"Optional AppX access token":slug==="selectionway"?"Optional existing SelectionWay JWT":slug==="videocrypt"?"Your VideoCrypt/Study LAB JWT":slug==="graphy"?"Optional cookie/JWT or MID|API key":slug==="trainercentral"?"Optional session cookie/JWT":"Existing bearer/access token";
  $("#webUsername").placeholder=slug==="vidyagram"?"Vidyagram registered mobile number or email":"Registered email or mobile";
 }
 async function webRequest(path,body){
@@ -109,12 +112,14 @@ $("#webLogin").onclick=async()=>{
  const cfg=providers.find(x=>x.slug===slug), mode=cfg?.auth_mode||"login_token";
  const needsToken=webTokenOnly.has(slug)||mode==="bearer"||mode==="header";
  const needsCredentials=!needsToken&&mode!=="none";
- if(needsCredentials&&(!username||(!password&&!((slug==="appx-universal"||slug==="parmar-academy")&&(token||username.includes("*")))))){webStatus("Enter ID*Password or an AppX access token.");return}
+ const appxLogin=slug==="appx-universal"||slug==="parmar-academy";
+ if(needsCredentials&&slug!=="selectionway"&&slug!=="videocrypt"&&slug!=="graphy"&&slug!=="trainercentral"&&((!username&&!(appxLogin&&token))||(!password&&!(appxLogin&&(token||username.includes("*")))))){webStatus("Enter ID*Password or an AppX access token.");return}
  if(needsToken&&!token){webStatus("Paste the provider access token.");return}
  $("#webLogin").disabled=true;webStatus("Connecting securely…");
  try{
-  const base_url=(slug==="appx-universal"||slug==="parmar-academy")?$("#webBaseUrl").value.trim():"";
-  const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token,base_url});
+  const base_url=(slug==="appx-universal"||slug==="parmar-academy"||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh")?$("#webBaseUrl").value.trim():"";
+  const user_id=$("#webUserId").value.trim();
+  const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token,base_url,user_id});
   webSessionId=d.session_id;$("#webPassword").value="";$("#webToken").value="";
   const b=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/batches",{session_id:webSessionId});
   $("#webBatch").innerHTML='<option value="">Select a batch…</option>'+(b.batches||[]).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.id)+'</option>').join("");
@@ -150,14 +155,92 @@ $("#webLogout").onclick=async()=>{
 const appxTokenFile=$("#appxTokenFile");
 if(appxTokenFile) appxTokenFile.onchange=async e=>{
  const file=e.target.files?.[0]; if(!file)return;
- const host=$("#webBaseUrl").value.trim();
+ const host=$("#webBaseUrl").value.trim(), provider=$("#webProvider").value;
  if(!host){webStatus("Enter the AppX institute API host first.");e.target.value="";return}
- let tokens=[];
- try{const raw=await file.text();if(file.name.toLowerCase().endsWith(".json")){const d=JSON.parse(raw);tokens=(Array.isArray(d)?d:(d.tokens||d.items||[])).map(x=>typeof x==="string"?x:(x.token||x.auth||"")).filter(Boolean)}else tokens=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)}
- catch(err){webStatus("Token file error: "+err.message);e.target.value="";return}
- let valid=0,failed=0;webStatus("Checking "+tokens.length+" token(s) against this host…");
- for(const candidate of tokens){try{const s=await webRequest("/api/adapters/"+encodeURIComponent($("#webProvider").value)+"/login",{token:candidate,base_url:host});const b=await webRequest("/api/adapters/"+encodeURIComponent($("#webProvider").value)+"/batches",{session_id:s.session_id});if((b.batches||[]).length)valid++;else failed++;await webRequest("/api/adapters/"+encodeURIComponent($("#webProvider").value)+"/logout",{session_id:s.session_id})}catch(err){failed++}}
- webStatus("Multi-token check complete · "+valid+" valid with batches · "+failed+" failed/empty. Tokens were not saved.");e.target.value="";
+ let entries=[];
+ try{
+  const raw=await file.text();
+  if(file.name.toLowerCase().endsWith(".json")){
+   const data=JSON.parse(raw), source=Array.isArray(data)?data:(data.tokens||data.items||[]);
+   entries=source.map(x=>typeof x==="string"?{token:x,user_id:""}:
+    {token:x?.token||x?.auth||x?.access_token||"",user_id:String(x?.user_id||x?.userid||x?.userId||"")}).filter(x=>x.token);
+  }else entries=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(token=>({token,user_id:""}));
+ }catch(err){webStatus("Token file error: "+err.message);e.target.value="";return}
+ entries=entries.slice(0,500);
+ if(!entries.length){webStatus("No token entries found in this file.");e.target.value="";return}
+ appxValidTokens=[];
+ $("#appxTokenResults").hidden=true;
+ const groups=[];
+ for(let i=0;i<entries.length;i+=4)groups.push(entries.slice(i,i+4));
+ let valid=0,failed=0,empty=0,checked=0;
+ webStatus("Checking "+entries.length+" token(s) · max 4 parallel requests…");
+ for(const group of groups){
+  const results=await Promise.all(group.map(async candidate=>{
+   let sid="";
+   try{
+    const login=await webRequest("/api/adapters/"+encodeURIComponent(provider)+"/login",{
+     token:candidate.token,base_url:host,user_id:candidate.user_id||$("#webUserId").value.trim()
+    });
+    sid=login.session_id;
+    const batchData=await webRequest("/api/adapters/"+encodeURIComponent(provider)+"/batches",{session_id:sid});
+    return {ok:true,count:(batchData.batches||[]).length,token:candidate.token,user_id:candidate.user_id};
+   }catch(err){return {ok:false,error:err.message}}
+   finally{if(sid){try{await webRequest("/api/adapters/"+encodeURIComponent(provider)+"/logout",{session_id:sid})}catch(ignore){}}}
+  }));
+  for(const result of results){
+   checked++;
+   if(result.ok&&result.count){valid++;appxValidTokens.push(result)}
+   else if(result.ok)empty++;else failed++;
+  }
+  webStatus("Checked "+checked+"/"+entries.length+" · valid "+valid+" · empty "+empty+" · failed "+failed);
+ }
+ const select=$("#appxValidTokens");
+ select.innerHTML=appxValidTokens.length?appxValidTokens.map((x,i)=>
+  '<option value="'+i+'">Token '+(i+1)+' · '+x.count+' batch(es) · …'+esc(x.token.slice(-5))+'</option>'
+ ).join(""):'<option value="">No valid token</option>';
+ $("#appxTokenResults").hidden=!appxValidTokens.length;
+ webStatus("Multi-token check complete · "+valid+" valid with batches · "+empty+" valid but empty · "+failed+" failed. Select a valid token to use it; tokens are not saved.");
+ e.target.value="";
+};
+$("#appxUseToken").onclick=()=>{
+ const index=Number($("#appxValidTokens").value), selected=appxValidTokens[index];
+ if(!selected){webStatus("Select a valid token first.");return}
+ $("#webToken").value=selected.token;
+ if(selected.user_id)$("#webUserId").value=selected.user_id;
+ webStatus("Validated token selected. Press Sign in & Load Batches to start its session.");
+};
+
+const freeTestFile=$("#freeTestFile"), freeTestStatus=$("#freeTestStatus");
+$("#freeTestImportBtn").onclick=async()=>{
+ const file=freeTestFile?.files?.[0];
+ if(!file){freeTestStatus.textContent="Select an HTML or TXT file first.";return}
+ freeTestStatus.textContent="Reading "+file.name+"…";
+ try{
+  const raw=await file.text(), found=[];
+  if(/\.html?$/i.test(file.name)){
+   const doc=new DOMParser().parseFromString(raw,"text/html");
+   doc.querySelectorAll("a[href]").forEach(a=>{
+    const href=a.getAttribute("href")||"";
+    if(/^https?:\/\//i.test(href)) found.push({name:(a.textContent||"").trim()||"Test resource",url:href});
+   });
+  }else{
+   raw.split(/\r?\n/).forEach((line,index)=>{
+    const text=line.trim();if(!text)return;
+    const match=text.match(/^(.*?)\s*[:|]\s*(https?:\/\/\S+)$/i);
+    const url=match?match[2]:(text.match(/https?:\/\/\S+/i)||[])[0];
+    if(url)found.push({name:match?match[1].trim():(url.split("/").pop().split("?")[0]||"Test resource "+(index+1)),url});
+   });
+  }
+  const unique=new Map();
+  found.forEach(x=>{if(!unique.has(x.url))unique.set(x.url,{...x,type:typ(x.url),source:"free-test-series"})});
+  const imported=[...unique.values()];
+  items=items.concat(imported);
+  $("#batchName").value=file.name.replace(/\.(html?|txt)$/i,"")||"Free Test Series";
+  $("#description").value="Imported without login from "+file.name;
+  update();
+  freeTestStatus.textContent=imported.length+" unique direct link(s) imported · "+(found.length-imported.length)+" duplicate(s) skipped.";
+  if(imported.length)view("batch");
+ }catch(err){freeTestStatus.textContent="Import failed: "+err.message}
 };
 
 loadProviders();update();

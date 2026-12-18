@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 import requests
 import cloudscraper
+import studio_extended_adapters
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
 
@@ -75,14 +76,31 @@ _SESSIONS: Dict[str, ProviderSession] = {}
 
 
 def _json(resp: Any, label: str) -> Dict[str, Any]:
+    """Decode normal JSON and the HTML-wrapped JSON responses used by some AppX hosts."""
     if resp.status_code < 200 or resp.status_code >= 300:
         raise ValueError(f"{label} failed (HTTP {resp.status_code})")
+    data = None
     try:
         data = resp.json()
-    except Exception as exc:
-        raise ValueError(f"{label} returned invalid JSON") from exc
+    except Exception:
+        raw = str(getattr(resp, "text", "") or getattr(resp, "content", "") or "").strip()
+        # Some gateways wrap an otherwise valid JSON body in <pre>, <html> or
+        # a script/template shell. Decode the first complete JSON value without
+        # executing or trusting any embedded HTML/JavaScript.
+        for candidate in (raw, raw.replace("&quot;", '"').replace("&amp;", "&")):
+            starts = [p for p in (candidate.find("{"), candidate.find("[")) if p >= 0]
+            for start in sorted(starts):
+                try:
+                    data, _ = json.JSONDecoder().raw_decode(candidate[start:])
+                    break
+                except Exception:
+                    continue
+            if data is not None:
+                break
+    if isinstance(data, list):
+        data = {"data": data}
     if not isinstance(data, dict):
-        raise ValueError(f"{label} returned an unexpected response")
+        raise ValueError(f"{label} returned invalid JSON (plain or HTML-wrapped).")
     if data.get("status") is False or data.get("success") is False:
         raise ValueError(str(data.get("message") or data.get("msg") or f"{label} rejected")[:180])
     return data
@@ -116,29 +134,53 @@ def _item(items: list, name: Any, url: Any, kind: str, **meta: Any) -> None:
 
 
 def _decrypt_appx(value: Any) -> str:
+    """Decode AppX media URLs in fixed-IV or IV-prefixed AES-CBC form."""
     raw = str(value or "").strip()
     if not raw:
         return ""
-    if _safe_url(raw):
-        return raw
-    # MGConcept uses ciphertext:base64(IV); the other AppX/ClassX handlers use
-    # base64(AES-CBC ciphertext) with the fixed IV shown in the upstream plugins.
-    try:
+    direct = _safe_url(raw)
+    if direct:
+        return direct
+
+    def decode64(part: str) -> bytes:
+        compact = str(part or "").strip().replace(" ", "+")
+        compact += "=" * (-len(compact) % 4)
+        return base64.b64decode(compact.encode("ascii"), altchars=b"-_", validate=False)
+
+    candidates = []
+    if ":" in raw:
         encrypted, iv64 = raw.rsplit(":", 1)
-        iv = base64.b64decode(iv64, validate=True)
-        cipher_text = base64.b64decode(encrypted, validate=True)
-        if len(iv) == AES.block_size and cipher_text and len(cipher_text) % AES.block_size == 0:
-            plain = unpad(AES.new(APPX_KEY, AES.MODE_CBC, iv).decrypt(cipher_text), AES.block_size)
-            return _safe_url(plain.decode("utf-8"))
-    except Exception:
-        pass
+        try:
+            iv, ciphertext = decode64(iv64), decode64(encrypted)
+            if len(iv) == AES.block_size and ciphertext and len(ciphertext) % AES.block_size == 0:
+                candidates.append((ciphertext, iv))
+        except Exception:
+            pass
     try:
-        cipher_text = base64.b64decode(raw, validate=True)
-        if cipher_text and len(cipher_text) % AES.block_size == 0:
-            plain = unpad(AES.new(APPX_KEY, AES.MODE_CBC, APPX_IV).decrypt(cipher_text), AES.block_size)
-            return _safe_url(plain.decode("utf-8"))
+        ciphertext = decode64(raw)
+        if ciphertext and len(ciphertext) % AES.block_size == 0:
+            candidates.append((ciphertext, APPX_IV))
     except Exception:
         pass
+
+    for ciphertext, iv in candidates:
+        try:
+            plain = unpad(AES.new(APPX_KEY, AES.MODE_CBC, iv).decrypt(ciphertext), AES.block_size)
+            url = _safe_url(plain.decode("utf-8").strip())
+            if url:
+                return url
+        except Exception:
+            continue
+    return ""
+
+
+def _appx_value(item: Dict[str, Any], *names: str) -> Any:
+    """Read AppX payload fields case-insensitively across host variants."""
+    indexed = {str(key).lower(): value for key, value in item.items()}
+    for name in names:
+        value = indexed.get(name.lower())
+        if value not in (None, ""):
+            return value
     return ""
 
 
@@ -221,38 +263,105 @@ def _vidyagram_catalog(row: ProviderSession) -> List[Dict[str, Any]]:
             for x in rows if _vidyagram_id(x)]
 
 
-def _appx_universal_login(slug, username, password, token, provider_config):
+def _appx_universal_login(slug, username, password, token, provider_config, user_id=""):
     base = str((provider_config or {}).get("base_url") or "").strip().rstrip("/")
     parsed = urlparse(base)
     if not base.startswith("https://") or not parsed.hostname or parsed.path not in ("", "/") or parsed.query:
         raise ValueError("Enter an HTTPS institute API origin without a path.")
     http = cloudscraper.create_scraper()
-    headers = {"Client-Service":"Appx","Auth-Key":"appxapi","User-ID":"-2","Authorization":"","User_app_category":"","Language":"en","Content-Type":"application/x-www-form-urlencoded","User-Agent":"okhttp/4.9.1","Accept-Encoding":"gzip, deflate"}
-    auth = token.strip().removeprefix("Bearer ").strip(); uid = "-2"
+    headers = {
+        "Client-Service": "Appx", "Auth-Key": "appxapi", "User-ID": "-2",
+        "Authorization": "", "User_app_category": "", "Language": "en",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": "okhttp/4.9.1", "Accept-Encoding": "gzip, deflate",
+    }
+    auth = str(token or "").strip().removeprefix("Bearer ").strip()
+    uid = str(user_id or "").strip() or "-2"
     if not auth:
-        identity, secret = username.strip(), password
-        if "*" in identity and not secret: identity, secret = identity.split("*", 1)
-        if not identity or not secret: raise ValueError("Enter ID*Password or an access token.")
-        last = None
-        for path in ("/post/login", "/post/userLogin"):
+        identity, secret = str(username or "").strip(), password
+        if "*" in identity and not secret:
+            identity, secret = identity.split("*", 1)
+        if not identity or not secret:
+            raise ValueError("Enter ID*Password or an access token.")
+        errors = []
+        for path in ("/post/userLogin", "/post/login"):
             try:
-                data = _json(http.post(base+path, data={"email":identity,"password":secret}, headers=headers, timeout=(8,25)), "AppX login").get("data") or {}
-                uid = str(data.get("userid") or data.get("user_id") or ""); auth = str(data.get("token") or data.get("auth_token") or "")
-                if uid and auth: break
-                last = ValueError("Login response did not contain userid and token.")
-            except Exception as exc: last = exc
-        if not uid or not auth: raise ValueError(str(last or "AppX login failed.")[:200])
+                response = http.post(base + path, data={"email": identity, "password": secret},
+                                     headers=headers, timeout=(8, 25))
+                payload = _json(response, "AppX login")
+                data = payload.get("data") or payload.get("result") or payload
+                if not isinstance(data, dict):
+                    raise ValueError("Login response did not contain an account object.")
+                candidate_uid = (data.get("userid") or data.get("user_id") or
+                                 data.get("userId") or data.get("id") or "")
+                candidate_auth = (data.get("token") or data.get("auth_token") or
+                                  data.get("access_token") or data.get("authToken") or "")
+                if candidate_uid and candidate_auth:
+                    uid, auth = str(candidate_uid), str(candidate_auth)
+                    break
+                errors.append("Login response did not contain both user ID and token.")
+            except Exception as exc:
+                errors.append(str(exc)[:120])
+        if not auth:
+            raise ValueError("AppX login failed: " + (errors[-1] if errors else "no supported login response"))
     else:
         try:
-            part=auth.split(".")[1]; part += "="*(-len(part)%4); claims=json.loads(base64.urlsafe_b64decode(part.encode()).decode())
-            uid=str(claims.get("userid") or claims.get("user_id") or claims.get("userId") or "-2")
-        except Exception: uid="-2"
-    http.headers.update({"Client-Service":"Appx","Auth-Key":"appxapi","User-ID":uid,"Authorization":auth,"User_app_category":"","Language":"en","User-Agent":"okhttp/4.9.1"})
-    return _store(ProviderSession(slug,"appx_universal",http,uid,auth,extra={"base":base,"conceptid":"1"}))
+            part = auth.split(".")[1]
+            part += "=" * (-len(part) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(part.encode()).decode())
+            uid = str(claims.get("userid") or claims.get("user_id") or
+                      claims.get("userId") or user_id or "-2")
+        except Exception:
+            uid = str(user_id or "-2")
+    http.headers.update({
+        "Client-Service": "Appx", "Auth-Key": "appxapi", "User-ID": uid,
+        "Authorization": auth, "User_app_category": "", "Language": "en",
+        "User-Agent": "okhttp/4.9.1",
+    })
+    return _store(ProviderSession(
+        slug, "appx_universal", http, uid, auth,
+        extra={"base": base, "provider_config": dict(provider_config or {})},
+    ))
 
-def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    if slug == "appx-universal" or (provider_config or {}).get("adapter") == "appx":
-        return _appx_universal_login(slug, username, password, token, provider_config)
+
+def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None, user_id: str = "") -> Dict[str, Any]:
+    if slug in ("moodle", "kgs"):
+        result = studio_extended_adapters.login(slug, username, password, token, provider_config or {}, user_id)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    if slug in ("graphy", "trainercentral"):
+        if not provider_config or not provider_config.get("base_url"):
+            raise ValueError("Enter the provider HTTPS portal URL first.")
+        fn = studio_extended_adapters.graphy_login if slug == "graphy" else studio_extended_adapters.trainercentral_login
+        result = fn(provider_config["base_url"], username, password, token)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    if slug == "utkarsh":
+        if not provider_config or not provider_config.get("base_url"):
+            raise ValueError("Enter the Utkarsh HTTPS portal URL first.")
+        result = studio_extended_adapters.utkarsh_login(provider_config["base_url"], username, password)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    if slug in ("videocrypt", "studylab"):
+        result = studio_extended_adapters.videocrypt_login(slug, token, user_id)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    if slug in ("videocrypt", "studylab"):
+        result = studio_extended_adapters.videocrypt_login(slug, token, user_id)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    if slug == "selectionway":
+        result = studio_extended_adapters.selectionway_login(username, password, token, user_id)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    # Route only truly generic AppX entries through the host-configurable
+    # adapter. Known AppX-family institutes retain their dedicated handlers
+    # (including PenPencil, TeachX/RWA and ClassX mappings).
+    generic_appx = (slug == "appx-universal" or
+                    ((provider_config or {}).get("adapter") == "appx" and
+                     slug not in PENPENCIL and slug not in RWA and slug not in CLASSX))
+    if generic_appx:
+        return _appx_universal_login(slug, username, password, token, provider_config, user_id)
     if slug == "vidyagram":
         http = requests.Session()
         http.headers.update({"Origin": "https://www.vidyagram.online",
@@ -390,7 +499,7 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
         http = requests.Session()
         body = {"mobile": username.strip(), "password": password, "android_id": "studio-client"}
         headers = {"Auth": app_auth, "Content-Type": "application/json"}
-        data = _json(http.post("http://api.chandrainstitute.com/api/v2/api.php/user/login",
+        data = _json(http.post("https://api.chandrainstitute.com/api/v2/api.php/user/login",
                                data=json.dumps(body), headers=headers, timeout=25), "Chandra login").get("response") or {}
         uid, auth = data.get("u_id"), data.get("auth_token")
         if not uid or not auth:
@@ -403,16 +512,48 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
 
 def batches(session_id: str) -> List[Dict[str, str]]:
     row = _get(session_id)
+    if row.kind == "videocrypt":
+        return studio_extended_adapters.videocrypt_batches(row)
+    if row.kind == "graphy": return studio_extended_adapters.graphy_batches(row)
+    if row.kind == "trainercentral": return studio_extended_adapters.trainercentral_batches(row)
+    if row.kind == "utkarsh": return studio_extended_adapters.utkarsh_batches(row)
+    if row.kind == "selectionway":
+        return studio_extended_adapters.selectionway_batches(row)
+    if row.kind in ("extended_moodle", "extended_kgs"):
+        return studio_extended_adapters.batches(row)
     if row.kind == "vidyagram":
         return _vidyagram_catalog(row)
     if row.kind == "appx_universal":
-        base=row.extra["base"]; payload=None
-        for path in ("/get/mycourse","/get/mycoursev2"):
-            try: payload=_json(row.http.get(base+path,params={"userid":row.user_id},timeout=25),"AppX batch list"); break
-            except Exception: continue
-        rows=_find_array(payload or {})
-        if not rows: raise ValueError("AppX host returned no batches from mycoursev2/mycourse.")
-        return [{"id":str(x.get("id") or x.get("courseid") or ""),"name":str(x.get("course_name") or x.get("courseName") or x.get("name") or "Untitled batch")} for x in rows if isinstance(x,dict) and (x.get("id") or x.get("courseid"))]
+        base = row.extra["base"]
+        rows_by_id: Dict[str, Dict[str, Any]] = {}
+        errors = []
+        # Probe both catalog endpoints and both folder modes; merge by course ID.
+        for path in ("/get/mycoursev2", "/get/mycourse"):
+            for folder_mode in ("0", "1", ""):
+                params = {"userid": row.user_id}
+                if folder_mode:
+                    params["folder_wise_course"] = folder_mode
+                try:
+                    payload = _json(row.http.get(base + path, params=params, timeout=25),
+                                    "AppX batch list")
+                    for item in _find_array(payload):
+                        if not isinstance(item, dict):
+                            continue
+                        ident = str(item.get("id") or item.get("courseid") or
+                                    item.get("course_id") or item.get("courseId") or "")
+                        if ident:
+                            rows_by_id.setdefault(ident, item)
+                except Exception as exc:
+                    errors.append(str(exc)[:100])
+        if not rows_by_id:
+            detail = errors[-1] if errors else "empty catalog"
+            raise ValueError("AppX host returned no batches from mycoursev2/mycourse: " + detail)
+        return [
+            {"id": ident,
+             "name": str(item.get("course_name") or item.get("courseName") or
+                         item.get("batch_name") or item.get("batchName") or item.get("name") or "Untitled batch")}
+            for ident, item in rows_by_id.items()
+        ]
     if row.kind in ("classx", "appx", "samyak"):
         base = row.extra["base"]
         path = "get/mycourseweb" if row.kind == "samyak" else "get/mycourse"
@@ -451,7 +592,7 @@ def batches(session_id: str) -> List[Dict[str, str]]:
     if row.kind == "chandra":
         headers = {"Auth": os.environ.get("CHANDRA_APP_AUTH", "").strip(), "token": row.token}
         body = {"user_id": row.user_id, "course_type": "videos", "payment_type": "paid"}
-        data = _json(row.http.post("http://api.chandrainstitute.com/api/v2/api.php/get/all/course",
+        data = _json(row.http.post("https://api.chandrainstitute.com/api/v2/api.php/get/all/course",
                                    data=json.dumps(body), headers=headers, timeout=25),
                      "Batch list").get("response") or []
         return [{"id": str(x.get("cp_id") or ""), "name": str(x.get("title") or "Untitled batch")}
@@ -461,6 +602,15 @@ def batches(session_id: str) -> List[Dict[str, str]]:
 
 def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
     row = _get(session_id)
+    if row.kind == "videocrypt":
+        return studio_extended_adapters.videocrypt_extract(row, batch_id)
+    if row.kind == "graphy": return studio_extended_adapters.graphy_extract(row, batch_id)
+    if row.kind == "trainercentral": return studio_extended_adapters.trainercentral_extract(row, batch_id)
+    if row.kind == "utkarsh": return studio_extended_adapters.utkarsh_extract(row, batch_id)
+    if row.kind == "selectionway":
+        return studio_extended_adapters.selectionway_extract(row, batch_id)
+    if row.kind in ("extended_moodle", "extended_kgs"):
+        return studio_extended_adapters.extract(row, batch_id)
     if not batch_id or len(batch_id) > 120:
         raise ValueError("A valid batch ID is required.")
     items: List[Dict[str, Any]] = []
@@ -491,58 +641,167 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         if not items:
             warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
     if row.kind == "appx_universal":
-        base=row.extra["base"]
+        base = row.extra["base"]
         try:
-            detail=_json(row.http.get(base+"/get/course_by_id",params={"id":batch_id},timeout=25),"Batch detail").get("data") or []
-            if isinstance(detail,list) and detail: title=str(detail[0].get("course_name") or detail[0].get("name") or title)
-        except Exception: pass
-        subjects=_find_array(_json(row.http.get(base+"/get/allsubjectfrmlivecourseclass",params={"courseid":batch_id},timeout=25),"Subject list"))
+            detail = _json(row.http.get(base + "/get/course_by_id",
+                                        params={"id": batch_id}, timeout=25),
+                           "Batch detail").get("data") or []
+            if isinstance(detail, list) and detail:
+                title = str(detail[0].get("course_name") or detail[0].get("courseName") or
+                             detail[0].get("name") or title)
+        except Exception as exc:
+            warnings.append("Batch detail unavailable: " + str(exc)[:120])
+
+        config = row.extra.get("provider_config") or {}
+        configured_concepts = config.get("concept_ids") or []
+        if isinstance(configured_concepts, str):
+            configured_concepts = [x.strip() for x in configured_concepts.split(",") if x.strip()]
+        if not configured_concepts:
+            configured_concepts = (["4"] if row.slug == "mission-institute" else
+                                   ["1", "4"] if row.slug == "appx-universal" else ["1"])
+        fallback_concepts = list(dict.fromkeys(str(x) for x in configured_concepts if str(x)))
+
+        subjects_by_id: Dict[str, Dict[str, Any]] = {}
+        subject_errors = []
+        for folder_mode in ("0", "1", ""):
+            params = {"courseid": batch_id}
+            if folder_mode:
+                params["folder_wise_course"] = folder_mode
+            try:
+                payload = _json(row.http.get(base + "/get/allsubjectfrmlivecourseclass",
+                                             params=params, timeout=25), "Subject list")
+                for subject in _find_array(payload):
+                    if not isinstance(subject, dict):
+                        continue
+                    ident = str(_appx_value(subject, "subjectid", "subject_id", "subjectId", "id"))
+                    if ident:
+                        subjects_by_id.setdefault(ident, subject)
+            except Exception as exc:
+                subject_errors.append(str(exc)[:100])
+        subjects = list(subjects_by_id.values())
+        if not subjects:
+            warnings.append("No subjects returned by this AppX host." +
+                            ((" " + subject_errors[-1]) if subject_errors else ""))
+
+        seen_urls = set()
+        decode_failures = 0
         for sub in subjects:
-            sid=str(sub.get("subjectid") or sub.get("subject_id") or sub.get("id") or "")
-            if not sid: continue
-            topics=_find_array(_json(row.http.get(base+"/get/alltopicfrmlivecourseclass",params={"courseid":batch_id,"subjectid":sid},timeout=25),"Topic list"))
-            for topic in topics:
-                tid=str(topic.get("topicid") or topic.get("topic_id") or topic.get("id") or "")
-                if not tid: continue
-                # AppX courses are concept-scoped. Fetch the topic's actual concept
-                # IDs instead of assuming every topic uses conceptid=1.
+            sid = str(_appx_value(sub, "subjectid", "subject_id", "subjectId", "id"))
+            if not sid:
+                continue
+            topics_by_id: Dict[str, Dict[str, Any]] = {}
+            topic_errors = []
+            for folder_mode in ("0", "1", ""):
+                topic_params = {"courseid": batch_id, "subjectid": sid}
+                if folder_mode:
+                    topic_params["folder_wise_course"] = folder_mode
                 try:
-                    concept_payload=_json(row.http.get(
-                        base+"/get/allconceptfrmlivecourseclass",
-                        params={"courseid":batch_id,"subjectid":sid,"topicid":tid,"start":"-1"},
-                        timeout=25
-                    ),"Concept list")
-                    concepts=_find_array(concept_payload)
+                    payload = _json(row.http.get(base + "/get/alltopicfrmlivecourseclass",
+                                                 params=topic_params, timeout=25), "Topic list")
+                    for topic in _find_array(payload):
+                        if not isinstance(topic, dict):
+                            continue
+                        ident = str(_appx_value(topic, "topicid", "topic_id", "topicId", "id"))
+                        if ident:
+                            topics_by_id.setdefault(ident, topic)
                 except Exception as exc:
-                    warnings.append("Skipped topic {} ({}): concept list failed: {}".format(
-                        tid, str(topic.get("topic_name") or topic.get("name") or "topic")[:60], str(exc)[:120]))
+                    topic_errors.append(str(exc)[:100])
+            topics = list(topics_by_id.values())
+            if not topics and topic_errors:
+                warnings.append("Topic listing failed for subject {}: {}".format(sid, topic_errors[-1]))
+
+            for topic in topics:
+                tid = str(_appx_value(topic, "topicid", "topic_id", "topicId", "id"))
+                if not tid:
                     continue
-                concept_ids=[]
-                for concept in concepts:
-                    if isinstance(concept,dict):
-                        cid=str(concept.get("conceptid") or concept.get("concept_id") or concept.get("id") or "")
+                concept_ids = []
+                concept_error = ""
+                try:
+                    concept_payload = _json(row.http.get(
+                        base + "/get/allconceptfrmlivecourseclass",
+                        params={"courseid": batch_id, "subjectid": sid, "topicid": tid, "start": "-1"},
+                        timeout=25
+                    ), "Concept list")
+                    for concept in _find_array(concept_payload):
+                        if isinstance(concept, dict):
+                            cid = str(_appx_value(concept, "conceptid", "concept_id", "conceptId", "id"))
+                        else:
+                            cid = str(concept or "") if isinstance(concept, (str, int)) else ""
                         if cid and cid not in concept_ids:
                             concept_ids.append(cid)
+                except Exception as exc:
+                    concept_error = str(exc)[:120]
+
                 if not concept_ids:
-                    warnings.append("Skipped topic {}: provider returned no concept IDs.".format(tid))
-                    continue
+                    # Older AppX tenants use fixed concept IDs and may not expose
+                    # the all-concepts endpoint at all.
+                    concept_ids = fallback_concepts[:]
+                    if concept_error:
+                        warnings.append("Topic {} concept lookup unavailable; tried legacy IDs {}.".format(
+                            tid, ",".join(concept_ids)))
+
+                content_by_signature: Dict[str, Dict[str, Any]] = {}
+                content_errors = []
                 for cid in concept_ids:
-                    params={"courseid":batch_id,"subjectid":sid,"topicid":tid,"start":"-1","conceptid":cid}
-                    try:
-                        content=_find_array(_json(row.http.get(
-                            base+"/get/livecourseclassbycoursesubtopconceptapiv3",
-                            params=params,timeout=30
-                        ),"Topic content"))
-                    except Exception as exc:
-                        warnings.append("Skipped concept {} in topic {}: {}".format(cid,tid,str(exc)[:120]))
-                        continue
-                    for resource in content:
-                        if not isinstance(resource,dict): continue
-                        name=resource.get("Title") or resource.get("title") or "Untitled"
-                        _item(items,name,_decrypt_appx(resource.get("download_link") or resource.get("embed_url") or resource.get("video_url")),"video",subject=sub.get("subject_name") or sub.get("name",""),topic=topic.get("topic_name") or topic.get("name",""))
-                        _item(items,name,_decrypt_appx(resource.get("pdf_link") or resource.get("file_url")),"pdf",subject=sub.get("subject_name") or sub.get("name",""),topic=topic.get("topic_name") or topic.get("name",""))
-                        if len(items)>=MAX_ITEMS: warnings.append("Stopped at the 12,000-resource safety limit."); return {"batch":{"id":batch_id,"name":title},"items":items,"warnings":warnings}
-        if not items: warnings.append("No direct media URLs found. Folder-wise/app-only payloads may need an institute-specific mapping.")
+                    for folder_mode in ("0", "1", ""):
+                        mode_params = {
+                            "courseid": batch_id, "subjectid": sid, "topicid": tid,
+                            "conceptid": cid, "start": "-1",
+                        }
+                        if folder_mode:
+                            mode_params["folder_wise_course"] = folder_mode
+                        try:
+                            payload = _json(row.http.get(
+                                base + "/get/livecourseclassbycoursesubtopconceptapiv3",
+                                params=mode_params, timeout=30
+                            ), "Topic content")
+                            for resource in _find_array(payload):
+                                if not isinstance(resource, dict):
+                                    continue
+                                name = _appx_value(resource, "Title", "title", "name", "class_name")
+                                video_raw = _appx_value(resource, "download_link", "downloadLink",
+                                                        "embed_url", "embedUrl", "video_url", "videoUrl")
+                                pdf_raw = _appx_value(resource, "pdf_link", "pdfLink",
+                                                      "file_url", "fileUrl", "document_url")
+                                signature = str(_appx_value(resource, "id", "class_id", "classId") or name) + "|" + str(video_raw) + "|" + str(pdf_raw)
+                                content_by_signature.setdefault(signature, resource)
+                        except Exception as exc:
+                            content_errors.append(str(exc)[:120])
+
+                if not content_by_signature and content_errors:
+                    warnings.append("Skipped topic {}: {}".format(tid, content_errors[-1]))
+                    continue
+
+                for resource in content_by_signature.values():
+                    name = _appx_value(resource, "Title", "title", "name", "class_name") or "Untitled"
+                    fields = (
+                        (_appx_value(resource, "download_link", "downloadLink", "embed_url",
+                                     "embedUrl", "video_url", "videoUrl"), "video"),
+                        (_appx_value(resource, "pdf_link", "pdfLink", "file_url", "fileUrl",
+                                     "document_url"), "pdf"),
+                    )
+                    for raw_link, kind in fields:
+                        if not raw_link:
+                            continue
+                        link = _decrypt_appx(raw_link)
+                        if not link:
+                            decode_failures += 1
+                            continue
+                        if link in seen_urls:
+                            continue
+                        seen_urls.add(link)
+                        _item(items, name, link, kind,
+                              subject=_appx_value(sub, "subject_name", "subjectName", "name"),
+                              topic=_appx_value(topic, "topic_name", "topicName", "name"))
+                    if len(items) >= MAX_ITEMS:
+                        warnings.append("Stopped at the 12,000-resource safety limit.")
+                        return {"batch": {"id": batch_id, "name": title},
+                                "items": items, "warnings": warnings}
+
+        if decode_failures:
+            warnings.append("{} encrypted media field(s) could not be decoded or were not direct HTTP(S) URLs.".format(decode_failures))
+        if not items:
+            warnings.append("No direct media URLs found. Check this institute's concept IDs, folder mode and account access.")
     if row.kind in ("classx", "appx", "samyak"):
         base = row.extra["base"]
         detail = _json(row.http.get(base + "/get/course_by_id", params={"id": batch_id}, timeout=25),
@@ -632,7 +891,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
     elif row.kind == "chandra":
         auth = {"Auth": os.environ.get("CHANDRA_APP_AUTH", "").strip(), "token": row.token}
         subjects = _json(row.http.get(
-            "http://api.chandrainstitute.com/pdo/api/api.php/get/list/subjects/videos/all/" + batch_id,
+            "https://api.chandrainstitute.com/pdo/api/api.php/get/list/subjects/videos/all/" + batch_id,
             headers=auth, timeout=25), "Subject list").get("response") or []
         for sub in subjects:
             sid = str(sub.get("subject_id") or "")
@@ -640,7 +899,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 continue
             body = {"course_id": batch_id, "subject_id": sid, "u_id": row.user_id}
             chapters = _json(row.http.post(
-                "http://api.chandrainstitute.com/api/v2/api.php/get/class/all/chapters/list",
+                "https://api.chandrainstitute.com/api/v2/api.php/get/class/all/chapters/list",
                 data=json.dumps(body), headers=auth, timeout=25), "Chapter list").get("response") or []
             for chapter in chapters:
                 try:
