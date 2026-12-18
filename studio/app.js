@@ -85,7 +85,8 @@ function webProviderFields(){
  $("#webTokenWrap").hidden=!tokenOnly;
  $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
  $("#webPasswordWrap").hidden=tokenOnly||noAuth;
- $("#webToken").placeholder=slug==="classplus"?"Classplus x-access-token": "Existing bearer/access token";\n $("#webUsername").placeholder=slug==="vidyagram"?"Vidyagram registered mobile number or email":"Registered email or mobile";
+ $("#webToken").placeholder=slug==="classplus"?"Classplus x-access-token": "Existing bearer/access token";
+ $("#webUsername").placeholder=slug==="vidyagram"?"Vidyagram registered mobile number or email":"Registered email or mobile";
 }
 async function webRequest(path,body){
  const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
