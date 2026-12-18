@@ -349,7 +349,7 @@
       "pdf"
     ],
     "status": "web_api_ready",
-    "notes": "VideoCrypt family adapter. Requires account-owned JWT and User ID; app ID is selected automatically (166 VideoCrypt, 655 Study LAB). API response schema/encrypted payload may need live validation."
+    "notes": "VideoCrypt family adapter. Requires account-owned JWT and User ID; app ID selected automatically (166 generic VideoCrypt, 655 Study LAB). Live API/encrypted payload verification pending."
   },
   {
     "name": "Study LAB",
@@ -365,7 +365,7 @@
       "pdf"
     ],
     "status": "web_api_ready",
-    "notes": "VideoCrypt family adapter. Requires account-owned JWT and User ID; app ID is selected automatically (166 VideoCrypt, 655 Study LAB). API response schema/encrypted payload may need live validation."
+    "notes": "VideoCrypt family adapter. Requires account-owned JWT and User ID; app ID selected automatically (166 generic VideoCrypt, 655 Study LAB). Live API/encrypted payload verification pending."
   },
   {
     "name": "SelectionWay",
