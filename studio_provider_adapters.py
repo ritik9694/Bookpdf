@@ -176,13 +176,11 @@ def _vidyagram_walk(row: ProviderSession, value: Any, items: list, visited: set,
         return
     here_subject = str(value.get("subjectName") or value.get("subject_name") or subject)
     here_topic = str(value.get("topicName") or value.get("topic_name") or value.get("title") or topic)
-    before = len(items)
-    _walk_urls(value, items, _vidyagram_name(value))
-    for item in items[before:]:
-        if here_subject:
-            item.setdefault("subject", here_subject)
-        if here_topic:
-            item.setdefault("topic", here_topic)
+    for key, child in value.items():
+        if isinstance(child, str) and _safe_url(child):
+            kind = "pdf" if "pdf" in key.lower() or child.lower().split("?")[0].endswith(".pdf") else "video"
+            _item(items, _vidyagram_name(value), child, kind,
+                  subject=here_subject, topic=here_topic)
     # Folder IDs are resolved only through the documented course-folders endpoint.
     folder_id = str(value.get("folderId") or value.get("folder_id") or
                     (value.get("id") if str(value.get("type") or "").lower() in ("folder", "directory") else "") or "")
@@ -426,6 +424,14 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 raise ValueError("Batch is not present in the authenticated Vidyagram active catalog. Refresh batches and try again.")
             title = _vidyagram_name(selected)
             payload = selected
+            # The documented course-folders endpoint also serves the folder tree
+            # attached to a catalog entry. Keep catalog metadata as fallback.
+            try:
+                folder_response = row.http.get(base + "/api/course-folders/" + batch_id, timeout=30)
+                if 200 <= folder_response.status_code < 300:
+                    payload = _json(folder_response, "Vidyagram course folder")
+            except Exception:
+                pass
         _vidyagram_walk(row, payload, items, set())
         if not items:
             warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
@@ -605,7 +611,7 @@ def _find_array(value: Any) -> list:
 
 def _find_token(value: Any) -> str:
     if isinstance(value, dict):
-        for key in ("access_token", "token", "authToken", "auth_token", "jwt"):
+        for key in ("access_token", "accessToken", "token", "authToken", "auth_token", "jwt", "jwtToken"):
             if value.get(key):
                 return str(value[key])
         for child in value.values():
