@@ -181,6 +181,8 @@ class StudioApiTests(unittest.TestCase):
                     return FakeResponse({"data":[{"subjectid":"s1","subject_name":"Maths"}]})
                 if url.endswith("/get/alltopicfrmlivecourseclass"):
                     return FakeResponse({"data":[{"topicid":"t1","topic_name":"Algebra"}]})
+                if url.endswith("/get/allconceptfrmlivecourseclass"):
+                    return FakeResponse({"data":[{"conceptid":"c1"}]})
                 if url.endswith("/get/livecourseclassbycoursesubtopconceptapiv3"):
                     return FakeResponse({"data":[{"Title":"Lecture","download_link":encrypted,"pdf_link":""}]})
                 raise AssertionError(url)
