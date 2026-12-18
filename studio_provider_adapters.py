@@ -98,8 +98,21 @@ def _safe_url(value: Any) -> str:
 
 def _item(items: list, name: Any, url: Any, kind: str, **meta: Any) -> None:
     link = _safe_url(url)
-    if link and len(items) < MAX_ITEMS:
-        items.append({"name": str(name or "Untitled resource")[:240], "url": link, "type": kind, **meta})
+    if not link or len(items) >= MAX_ITEMS:
+        return
+
+    # AppX/ClassX APIs sometimes put PDF URLs in download_link rather than
+    # pdf_link. Trust the actual URL path extension over the source field name.
+    # urlparse().path intentionally ignores signed query parameters such as
+    # URLPrefix, Expires and Signature.
+    path = urlparse(link).path.lower()
+    if path.endswith(".pdf"):
+        kind = "pdf"
+    elif path.endswith((".m3u8", ".mp4", ".m4v", ".mov", ".webm")):
+        kind = "video"
+
+    items.append({"name": str(name or "Untitled resource")[:240],
+                  "url": link, "type": kind, **meta})
 
 
 def _decrypt_appx(value: Any) -> str:
