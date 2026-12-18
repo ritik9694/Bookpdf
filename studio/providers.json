@@ -1,0 +1,226 @@
+[
+  {
+    "name": "MGConcept",
+    "slug": "mgconcept",
+    "adapter": "classx",
+    "base_url": "https://mgconceptapi.classx.co.in",
+    "login_path": "/post/userLogin",
+    "batches_path": "/get/mycourse",
+    "contents_path": "/get/livecourseclassbycoursesubtopconceptapiv3",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/mgconcept.py handler; web extraction not yet exposed."
+  },
+  {
+    "name": "TeachX / Rojgar with Ankit",
+    "slug": "teachx-rojgar",
+    "adapter": "appx",
+    "base_url": "",
+    "login_path": "/post/login",
+    "batches_path": "",
+    "contents_path": "",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/txt.py supports selected TeachX/AppX institute hosts."
+  },
+  {
+    "name": "Physics Wallah",
+    "slug": "physics-wallah",
+    "adapter": "appx",
+    "base_url": "",
+    "login_path": "",
+    "batches_path": "",
+    "contents_path": "",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/pw.py handler."
+  },
+  {
+    "name": "CareerWill",
+    "slug": "careerwill",
+    "adapter": "custom_rest",
+    "base_url": "https://elearn.crwilladmin.com",
+    "login_path": "/api/v1/login-other",
+    "batches_path": "/api/v1/comp/my-batch",
+    "contents_path": "/api/v1/comp/batch-detail",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/cw.py handler."
+  },
+  {
+    "name": "Classplus",
+    "slug": "classplus",
+    "adapter": "classplus",
+    "base_url": "",
+    "login_path": "",
+    "batches_path": "",
+    "contents_path": "",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/cp.py handler."
+  },
+  {
+    "name": "E1 Coaching",
+    "slug": "e1-coaching",
+    "adapter": "custom_rest",
+    "base_url": "",
+    "login_path": "",
+    "batches_path": "",
+    "contents_path": "",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/e1.py handler."
+  },
+  {
+    "name": "Exampur",
+    "slug": "exampur",
+    "adapter": "custom_rest",
+    "base_url": "",
+    "login_path": "",
+    "batches_path": "",
+    "contents_path": "",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/exampur.py handler."
+  },
+  {
+    "name": "Ocean Gurukul",
+    "slug": "ocean-gurukul",
+    "adapter": "custom_rest",
+    "base_url": "",
+    "login_path": "",
+    "batches_path": "",
+    "contents_path": "",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/ocean.py handler."
+  },
+  {
+    "name": "Winners Institute",
+    "slug": "winners-institute",
+    "adapter": "custom_rest",
+    "base_url": "",
+    "login_path": "",
+    "batches_path": "",
+    "contents_path": "",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/winners.py handler."
+  },
+  {
+    "name": "Vidya Bihar",
+    "slug": "vidya-bihar",
+    "adapter": "custom_rest",
+    "base_url": "",
+    "login_path": "",
+    "batches_path": "",
+    "contents_path": "",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/vidya.py handler."
+  },
+  {
+    "name": "Khan GS",
+    "slug": "khan-gs",
+    "adapter": "custom_rest",
+    "base_url": "",
+    "login_path": "",
+    "batches_path": "",
+    "contents_path": "",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/khan.py handler."
+  },
+  {
+    "name": "RG Vikramjeet",
+    "slug": "rg-vikramjeet",
+    "adapter": "custom_rest",
+    "base_url": "",
+    "login_path": "",
+    "batches_path": "",
+    "contents_path": "",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/rjvikramjeet.py handler."
+  },
+  {
+    "name": "Samyak IAS",
+    "slug": "samyak-ias",
+    "adapter": "custom_rest",
+    "base_url": "",
+    "login_path": "",
+    "batches_path": "",
+    "contents_path": "",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing plugins/sam.py handler."
+  },
+  {
+    "name": "Chandra",
+    "slug": "chandra",
+    "adapter": "custom_rest",
+    "base_url": "",
+    "login_path": "",
+    "batches_path": "",
+    "contents_path": "",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "existing_telegram",
+    "notes": "Existing handler referenced by existing bot workflow; confirm plugin module on deployment."
+  }
+]
