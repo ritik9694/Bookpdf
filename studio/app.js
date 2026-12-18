@@ -75,7 +75,7 @@ const webTokenOnly=new Set(["physics-wallah","khan-gs","classplus"]);
 function webStatus(s){$("#webSessionStatus").textContent=s}
 function renderWebProviderOptions(){
  const select=$("#webProvider"),known=new Set([...select.options].map(o=>o.value));
- providers.filter(p=>(p.adapter==="custom_rest"||p.adapter==="vidyagram"||p.adapter==="moodle"||p.adapter==="kgs")&&!known.has(p.slug)).forEach(p=>{
+ providers.filter(p=>p.status==="web_api_ready"&&(p.adapter==="custom_rest"||p.adapter==="vidyagram"||p.adapter==="moodle"||p.adapter==="kgs")&&!known.has(p.slug)).forEach(p=>{
   const opt=document.createElement("option");opt.value=p.slug;opt.textContent=p.name+" · "+(p.adapter==="moodle"?"Moodle":p.adapter==="kgs"?"KGS":"Custom REST");select.appendChild(opt);
  });
 }
