@@ -155,9 +155,25 @@ if(appxTokenFile) appxTokenFile.onchange=async e=>{
  let tokens=[];
  try{const raw=await file.text();if(file.name.toLowerCase().endsWith(".json")){const d=JSON.parse(raw);tokens=(Array.isArray(d)?d:(d.tokens||d.items||[])).map(x=>typeof x==="string"?x:(x.token||x.auth||"")).filter(Boolean)}else tokens=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)}
  catch(err){webStatus("Token file error: "+err.message);e.target.value="";return}
- let valid=0,failed=0;webStatus("Checking "+tokens.length+" token(s) against this host…");
- for(const candidate of tokens){try{const s=await webRequest("/api/adapters/"+encodeURIComponent($("#webProvider").value)+"/login",{token:candidate,base_url:host});const b=await webRequest("/api/adapters/"+encodeURIComponent($("#webProvider").value)+"/batches",{session_id:s.session_id});if((b.batches||[]).length)valid++;else failed++;await webRequest("/api/adapters/"+encodeURIComponent($("#webProvider").value)+"/logout",{session_id:s.session_id})}catch(err){failed++}}
- webStatus("Multi-token check complete · "+valid+" valid with batches · "+failed+" failed/empty. Tokens were not saved.");e.target.value="";
+ const provider=$("#webProvider").value, groups=[];
+ for(let i=0;i<tokens.length;i+=4) groups.push(tokens.slice(i,i+4));
+ let valid=0,failed=0,empty=0,checked=0;
+ webStatus("Checking "+tokens.length+" token(s) · max 4 parallel requests…");
+ for(const group of groups){
+  const results=await Promise.all(group.map(async candidate=>{
+   let sid="";
+   try{
+    const s=await webRequest("/api/adapters/"+encodeURIComponent(provider)+"/login",{token:candidate,base_url:host});
+    sid=s.session_id;
+    const b=await webRequest("/api/adapters/"+encodeURIComponent(provider)+"/batches",{session_id:sid});
+    return {ok:true,count:(b.batches||[]).length};
+   }catch(err){return {ok:false,error:err.message}}
+   finally{if(sid){try{await webRequest("/api/adapters/"+encodeURIComponent(provider)+"/logout",{session_id:sid})}catch(ignore){}}}
+  }));
+  for(const result of results){checked++;if(result.ok&&result.count){valid++}else if(result.ok){empty++}else{failed++}}
+  webStatus("Checked "+checked+"/"+tokens.length+" · valid "+valid+" · empty "+empty+" · failed "+failed);
+ }
+ webStatus("Multi-token check complete · "+valid+" valid with batches · "+empty+" valid but empty · "+failed+" failed. Tokens were not saved.");e.target.value="";
 };
 
 loadProviders();update();
