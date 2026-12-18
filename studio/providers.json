@@ -386,34 +386,34 @@
   {
     "name": "Graphy / Spayee",
     "slug": "graphy",
-    "adapter": "custom_rest",
+    "adapter": "graphy",
     "base_url": "",
-    "login_path": "/s/authenticate",
-    "batches_path": "/s/courses/{id}/items",
-    "contents_path": "/s/courses/{id}/items",
+    "login_path": "/s/authenticate · /t/api/learner/login",
+    "batches_path": "/s/courses · /public/v1/products",
+    "contents_path": "/s/courses/{id}/items · /t/api/learner/courses/{id}/items",
     "auth_mode": "login_token",
     "resource_types": [
       "video",
       "pdf"
     ],
-    "status": "configuration_only",
-    "notes": "Portal-specific Graphy/Spayee domains and learner session flow need a verified tenant URL and login response mapping."
+    "status": "web_api_ready",
+    "notes": "Dedicated learner-session adapter; accepts portal URL and credentials, session cookie/JWT, or tenant MID|API key. Tenant-specific response fields may need smoke-test adjustments."
   },
   {
     "name": "Zoho TrainerCentral",
     "slug": "trainercentral",
-    "adapter": "custom_rest",
+    "adapter": "trainercentral",
     "base_url": "",
-    "login_path": "/accounts/p/{zaid}/signin/v2/lookup",
+    "login_path": "/accounts/p/{zaid}/signin/v2/lookup · /primary/{id}/password",
     "batches_path": "/showtime/api/v4/viewer/courses.json",
-    "contents_path": "/showtime/api/v4/viewer/attendcourse.json",
+    "contents_path": "/showtime/api/v4/viewer/attendcourse.json → tenant CDN resolver",
     "auth_mode": "login_token",
     "resource_types": [
       "video",
       "pdf"
     ],
-    "status": "configuration_only",
-    "notes": "Zoho IAM v2 plus tenant-specific portal, CSRF and CDN URL resolver require live tenant verification."
+    "status": "web_api_ready",
+    "notes": "Dedicated Zoho IAM/portal adapter. Supports tenant portal URL, email/password or existing session cookie/JWT; tenant-specific CSRF and CDN resolver fields need live verification."
   },
   {
     "name": "Rojgar With Ankit",
@@ -434,17 +434,17 @@
   {
     "name": "Utkarsh / E-Utkarsh",
     "slug": "utkarsh",
-    "adapter": "custom_rest",
+    "adapter": "utkarsh",
     "base_url": "https://e-utkarsh.com",
     "login_path": "/web/Auth/login",
     "batches_path": "/web/Profile/my_course",
-    "contents_path": "/web/Profile/my_course",
+    "contents_path": "encrypted course payload",
     "auth_mode": "login_token",
     "resource_types": [
       "video",
       "pdf"
     ],
-    "status": "configuration_only",
-    "notes": "Reference AES/CSRF and encrypted response flow identified; dedicated web session and course traversal adapter still needs implementation."
+    "status": "web_api_ready",
+    "notes": "Dedicated CSRF/cookie login and encrypted response parser. Configure UTK_AES_KEY and UTK_AES_IV on server; no embedded private cipher key. Live response shape requires verification."
   }
 ]
