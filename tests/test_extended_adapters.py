@@ -85,3 +85,54 @@ class ExtendedAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelectionWaySession:
+    def __init__(self):
+        self.headers = {}
+        self.calls = []
+    def get(self, url, timeout=None):
+        self.calls.append(url)
+        if url.endswith("/my-purchases"):
+            return FakeResponse({"data": [
+                {"type": "LiveCourse", "productSlug": "maths-special-1", "name": "Maths Special"},
+                {"type": "TestSeries", "productSlug": "not-a-course", "name": "Mock test"}
+            ]})
+        if url.endswith("/livecourse/maths-special-1"):
+            return FakeResponse({"data": {"name": "Maths Special"}})
+        if url.endswith("/livecourse-content/maths-special-1"):
+            return FakeResponse({"data": {"folders": [
+                {"name": "Algebra", "subjectName": "Maths", "resources": [
+                    {"name": "Lecture 1", "video_url": "https://cdn.example.in/lesson.m3u8"},
+                    {"name": "Notes", "pdf_url": "https://cdn.example.in/notes.pdf"}
+                ]}
+            ]}})
+        raise AssertionError(url)
+
+
+class SelectionWayAdapterTests(unittest.TestCase):
+    def test_existing_jwt_purchases_and_nested_resource_extraction(self):
+        fake = SelectionWaySession()
+        with patch.object(studio_extended_adapters.requests, "Session", lambda: fake):
+            login = studio_extended_adapters.selectionway_login("", "", "header.payload.signature")
+            row = type("Row", (), {"http": fake, "token": login["token"],
+                                   "user_id": login["user_id"], "extra": login["extra"]})()
+            batches = studio_extended_adapters.selectionway_batches(row)
+            self.assertEqual(batches, [{"id": "maths-special-1", "name": "Maths Special"}])
+            result = studio_extended_adapters.selectionway_extract(row, "maths-special-1")
+            self.assertEqual(result["count"], 2)
+            self.assertEqual({x["type"] for x in result["items"]}, {"video", "pdf"})
+            self.assertIn("userId", fake.headers)
+
+    def test_phone_pin_payload_and_jwt_response(self):
+        class AuthSession(SelectionWaySession):
+            def post(self, url, json=None, headers=None, timeout=None):
+                self.calls.append((url, json))
+                return FakeResponse({"status": "success", "data": {"token": "eyJ.fake.token"}})
+        fake = AuthSession()
+        with patch.object(studio_extended_adapters.requests, "Session", lambda: fake):
+            login = studio_extended_adapters.selectionway_login("9876543210", "1234", "")
+            self.assertEqual(login["token"], "eyJ.fake.token")
+            self.assertEqual(fake.calls[0][1], {"phone_number": "9876543210", "pin": "1234"})
+
+
