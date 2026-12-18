@@ -268,7 +268,14 @@ def _appx_universal_login(slug, username, password, token, provider_config):
     return _store(ProviderSession(slug,"appx_universal",http,uid,auth,extra={"base":base,"conceptid":"1"}))
 
 def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    if slug == "appx-universal" or (provider_config or {}).get("adapter") == "appx":
+    # Route only truly generic AppX entries through the host-configurable
+    # adapter. Known AppX-family institutes retain their dedicated handlers
+    # (including PenPencil, TeachX/RWA and ClassX mappings).
+    generic_appx = (slug == "appx-universal" or
+                    ((provider_config or {}).get("adapter") == "appx" and
+                     slug not in PENPENCIL and slug not in RWA and slug not in CLASSX and
+                     slug not in {"parmar-academy"}))
+    if generic_appx:
         return _appx_universal_login(slug, username, password, token, provider_config)
     if slug == "vidyagram":
         http = requests.Session()
