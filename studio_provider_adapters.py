@@ -1,0 +1,1047 @@
+"""Web API adapters ported from the provider flows in NtrRaz/txtExtractor.
+
+Credentials and provider sessions stay in process memory only. This module never
+downloads course media; it returns resource URLs for the Studio manifest.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
+
+import requests
+import cloudscraper
+import studio_extended_adapters
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import unpad
+
+MAX_ITEMS = 12000
+SESSION_TTL = 30 * 60
+APPX_KEY = b"638udh3829162018"
+APPX_IV = b"fedcba9876543210"
+
+# Provider hostnames taken from the original provider handlers.
+CLASSX = {
+    "e1-coaching": ("https://e1coachingcenterapi.classx.co.in", "post/userLogin", "get/mycourse"),
+    "vidya-bihar": ("https://vidyabiharapi.teachx.in", "post/userLogin", "get/mycourse"),
+    "ocean-gurukul": ("https://oceangurukulsapi.classx.co.in", "post/userLogin", "get/mycourse"),
+    "winners-institute": ("https://winnersinstituteapi.classx.co.in", "post/userLogin", "get/mycourse"),
+    "rg-vikramjeet": ("https://rgvikramjeetapi.classx.co.in", "post/userLogin", "get/mycourse"),
+}
+RWA = {
+    "rojgar-with-ankit": "https://rozgarapinew.teachx.in",
+    "teachx-rojgar": "https://rozgarapinew.teachx.in",
+    "the-last-exam": "https://lastexamapi.teachx.in",
+    "mission-institute": "https://missionapi.appx.co.in",
+    "mission-institute": "https://missionapi.appx.co.in",
+}
+
+PENPENCIL = {
+    "physics-wallah": {
+        "org": "5eb393ee95fab7468a79d189",
+        "client": "5eb393ee95fab7468a79d189",
+        "version": "12.84",
+        "package": "xyz.penpencil.physicswalb",
+        "category": "",
+        "program": "",
+    },
+    "khan-gs": {
+        "org": "5f439b64d553cc02d283e1b4",
+        "client": "5f439b64d553cc02d283e1b4",
+        "version": "21.0",
+        "package": "xyz.penpencil.khansirofficial",
+        "category": "619bedc3394f824a71d8e721",
+        "program": "5f476e70a64b4a00ddd81379",
+    },
+}
+
+
+@dataclass
+class ProviderSession:
+    slug: str
+    kind: str
+    http: Any
+    user_id: str = ""
+    token: str = ""
+    expires_at: float = 0.0
+    extra: Optional[Dict[str, Any]] = None
+
+
+_SESSIONS: Dict[str, ProviderSession] = {}
+
+
+def _json(resp: Any, label: str) -> Dict[str, Any]:
+    """Decode normal JSON and the HTML-wrapped JSON responses used by some AppX hosts."""
+    if resp.status_code < 200 or resp.status_code >= 300:
+        raise ValueError(f"{label} failed (HTTP {resp.status_code})")
+    data = None
+    try:
+        data = resp.json()
+    except Exception:
+        raw = str(getattr(resp, "text", "") or getattr(resp, "content", "") or "").strip()
+        # Some gateways wrap an otherwise valid JSON body in <pre>, <html> or
+        # a script/template shell. Decode the first complete JSON value without
+        # executing or trusting any embedded HTML/JavaScript.
+        for candidate in (raw, raw.replace("&quot;", '"').replace("&amp;", "&")):
+            starts = [p for p in (candidate.find("{"), candidate.find("[")) if p >= 0]
+            for start in sorted(starts):
+                try:
+                    data, _ = json.JSONDecoder().raw_decode(candidate[start:])
+                    break
+                except Exception:
+                    continue
+            if data is not None:
+                break
+    if isinstance(data, list):
+        data = {"data": data}
+    if not isinstance(data, dict):
+        raise ValueError(f"{label} returned invalid JSON (plain or HTML-wrapped).")
+    if data.get("status") is False or data.get("success") is False:
+        raise ValueError(str(data.get("message") or data.get("msg") or f"{label} rejected")[:180])
+    return data
+
+
+def _safe_url(value: Any) -> str:
+    value = str(value or "").strip()
+    parsed = urlparse(value)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    return value
+
+
+def _item(items: list, name: Any, url: Any, kind: str, **meta: Any) -> None:
+    link = _safe_url(url)
+    if not link or len(items) >= MAX_ITEMS:
+        return
+
+    # AppX/ClassX APIs sometimes put PDF URLs in download_link rather than
+    # pdf_link. Trust the actual URL path extension over the source field name.
+    # urlparse().path intentionally ignores signed query parameters such as
+    # URLPrefix, Expires and Signature.
+    path = urlparse(link).path.lower()
+    if path.endswith(".pdf"):
+        kind = "pdf"
+    elif path.endswith((".m3u8", ".mp4", ".m4v", ".mov", ".webm")):
+        kind = "video"
+
+    items.append({"name": str(name or "Untitled resource")[:240],
+                  "url": link, "type": kind, **meta})
+
+
+def _decrypt_appx(value: Any) -> str:
+    """Decode AppX media URLs in fixed-IV or IV-prefixed AES-CBC form."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    direct = _safe_url(raw)
+    if direct:
+        return direct
+
+    def decode64(part: str) -> bytes:
+        compact = str(part or "").strip().replace(" ", "+")
+        compact += "=" * (-len(compact) % 4)
+        return base64.b64decode(compact.encode("ascii"), altchars=b"-_", validate=False)
+
+    candidates = []
+    if ":" in raw:
+        encrypted, iv64 = raw.rsplit(":", 1)
+        try:
+            iv, ciphertext = decode64(iv64), decode64(encrypted)
+            if len(iv) == AES.block_size and ciphertext and len(ciphertext) % AES.block_size == 0:
+                candidates.append((ciphertext, iv))
+        except Exception:
+            pass
+    try:
+        ciphertext = decode64(raw)
+        if ciphertext and len(ciphertext) % AES.block_size == 0:
+            candidates.append((ciphertext, APPX_IV))
+    except Exception:
+        pass
+
+    for ciphertext, iv in candidates:
+        try:
+            plain = unpad(AES.new(APPX_KEY, AES.MODE_CBC, iv).decrypt(ciphertext), AES.block_size)
+            url = _safe_url(plain.decode("utf-8").strip())
+            if url:
+                return url
+        except Exception:
+            continue
+    return ""
+
+
+def _appx_value(item: Dict[str, Any], *names: str) -> Any:
+    """Read AppX payload fields case-insensitively across host variants."""
+    indexed = {str(key).lower(): value for key, value in item.items()}
+    for name in names:
+        value = indexed.get(name.lower())
+        if value not in (None, ""):
+            return value
+    return ""
+
+
+def _store(row: ProviderSession) -> Dict[str, Any]:
+    sid = uuid.uuid4().hex
+    row.expires_at = time.time() + SESSION_TTL
+    _SESSIONS[sid] = row
+    return {"session_id": sid, "expires_in": SESSION_TTL}
+
+
+def _get(session_id: str) -> ProviderSession:
+    row = _SESSIONS.get(session_id)
+    if not row or row.expires_at <= time.time():
+        _SESSIONS.pop(session_id, None)
+        raise ValueError("Session expired. Please sign in again.")
+    row.expires_at = time.time() + SESSION_TTL
+    return row
+
+
+def logout(session_id: str) -> bool:
+    return _SESSIONS.pop(session_id, None) is not None
+
+
+def _vidyagram_rows(payload: Any) -> List[Dict[str, Any]]:
+    rows = _find_array(payload)
+    return [x for x in rows if isinstance(x, dict)]
+
+
+def _vidyagram_name(item: Dict[str, Any]) -> str:
+    return str(item.get("name") or item.get("title") or item.get("courseName") or
+               item.get("course_name") or item.get("batchName") or "Vidyagram resource")
+
+
+def _vidyagram_id(item: Dict[str, Any]) -> str:
+    return str(item.get("_id") or item.get("id") or item.get("courseId") or
+               item.get("course_id") or item.get("batchId") or item.get("folderId") or "")
+
+
+def _vidyagram_walk(row: ProviderSession, value: Any, items: list, visited: set,
+                     subject: str = "", topic: str = "") -> None:
+    if len(items) >= MAX_ITEMS:
+        return
+    if isinstance(value, list):
+        for child in value:
+            _vidyagram_walk(row, child, items, visited, subject, topic)
+        return
+    if not isinstance(value, dict):
+        return
+    here_subject = str(value.get("subjectName") or value.get("subject_name") or subject)
+    here_topic = str(value.get("topicName") or value.get("topic_name") or value.get("title") or topic)
+    for key, child in value.items():
+        if isinstance(child, str) and _safe_url(child):
+            kind = "pdf" if "pdf" in key.lower() or child.lower().split("?")[0].endswith(".pdf") else "video"
+            _item(items, _vidyagram_name(value), child, kind,
+                  subject=here_subject, topic=here_topic)
+    # Folder IDs are resolved only through the documented course-folders endpoint.
+    folder_id = str(value.get("folderId") or value.get("folder_id") or
+                    (value.get("id") if str(value.get("type") or "").lower() in ("folder", "directory") else "") or "")
+    if folder_id and folder_id not in visited and len(visited) < 500:
+        visited.add(folder_id)
+        base = "https://backend.vidyagramar.com"
+        payload = _json(row.http.get(base + "/api/course-folders/" + folder_id, timeout=30),
+                        "Vidyagram folder")
+        _vidyagram_walk(row, payload, items, visited, here_subject, here_topic)
+    for key, child in value.items():
+        if isinstance(child, (dict, list)):
+            _vidyagram_walk(row, child, items, visited,
+                            here_subject or (key if "subject" in key.lower() else subject),
+                            here_topic or (key if "topic" in key.lower() else topic))
+
+
+def _vidyagram_catalog(row: ProviderSession) -> List[Dict[str, Any]]:
+    base = "https://backend.vidyagramar.com"
+    payload = _json(row.http.get(base + "/api/courses/active", timeout=30), "Vidyagram batch list")
+    rows = _vidyagram_rows(payload)
+    # Include the e-book pack as a first-class selectable item.
+    rows.append({"id": "VG-EBOOKS-PACK", "name": "Vidyagram Free E-Books & Current Affairs PDFs"})
+    row.extra["catalog"] = rows
+    return [{"id": _vidyagram_id(x), "name": _vidyagram_name(x)}
+            for x in rows if _vidyagram_id(x)]
+
+
+def _appx_universal_login(slug, username, password, token, provider_config, user_id=""):
+    base = str((provider_config or {}).get("base_url") or "").strip().rstrip("/")
+    parsed = urlparse(base)
+    if not base.startswith("https://") or not parsed.hostname or parsed.path not in ("", "/") or parsed.query:
+        raise ValueError("Enter an HTTPS institute API origin without a path.")
+    http = cloudscraper.create_scraper()
+    headers = {
+        "Client-Service": "Appx", "Auth-Key": "appxapi", "User-ID": "-2",
+        "Authorization": "", "User_app_category": "", "Language": "en",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": "okhttp/4.9.1", "Accept-Encoding": "gzip, deflate",
+    }
+    auth = str(token or "").strip().removeprefix("Bearer ").strip()
+    uid = str(user_id or "").strip() or "-2"
+    if not auth:
+        identity, secret = str(username or "").strip(), password
+        if "*" in identity and not secret:
+            identity, secret = identity.split("*", 1)
+        if not identity or not secret:
+            raise ValueError("Enter ID*Password or an access token.")
+        errors = []
+        for path in ("/post/userLogin", "/post/login"):
+            try:
+                response = http.post(base + path, data={"email": identity, "password": secret},
+                                     headers=headers, timeout=(8, 25))
+                payload = _json(response, "AppX login")
+                data = payload.get("data") or payload.get("result") or payload
+                if not isinstance(data, dict):
+                    raise ValueError("Login response did not contain an account object.")
+                candidate_uid = (data.get("userid") or data.get("user_id") or
+                                 data.get("userId") or data.get("id") or "")
+                candidate_auth = (data.get("token") or data.get("auth_token") or
+                                  data.get("access_token") or data.get("authToken") or "")
+                if candidate_uid and candidate_auth:
+                    uid, auth = str(candidate_uid), str(candidate_auth)
+                    break
+                errors.append("Login response did not contain both user ID and token.")
+            except Exception as exc:
+                errors.append(str(exc)[:120])
+        if not auth:
+            raise ValueError("AppX login failed: " + (errors[-1] if errors else "no supported login response"))
+    else:
+        try:
+            part = auth.split(".")[1]
+            part += "=" * (-len(part) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(part.encode()).decode())
+            uid = str(claims.get("userid") or claims.get("user_id") or
+                      claims.get("userId") or user_id or "-2")
+        except Exception:
+            uid = str(user_id or "-2")
+    http.headers.update({
+        "Client-Service": "Appx", "Auth-Key": "appxapi", "User-ID": uid,
+        "Authorization": auth, "User_app_category": "", "Language": "en",
+        "User-Agent": "okhttp/4.9.1",
+    })
+    return _store(ProviderSession(
+        slug, "appx_universal", http, uid, auth,
+        extra={"base": base, "provider_config": dict(provider_config or {})},
+    ))
+
+
+def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None, user_id: str = "") -> Dict[str, Any]:
+    if slug in ("moodle", "kgs"):
+        result = studio_extended_adapters.login(slug, username, password, token, provider_config or {}, user_id)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    if slug in ("graphy", "trainercentral"):
+        if not provider_config or not provider_config.get("base_url"):
+            raise ValueError("Enter the provider HTTPS portal URL first.")
+        fn = studio_extended_adapters.graphy_login if slug == "graphy" else studio_extended_adapters.trainercentral_login
+        result = fn(provider_config["base_url"], username, password, token)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    if slug == "utkarsh":
+        if not provider_config or not provider_config.get("base_url"):
+            raise ValueError("Enter the Utkarsh HTTPS portal URL first.")
+        result = studio_extended_adapters.utkarsh_login(provider_config["base_url"], username, password)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    if slug in ("videocrypt", "studylab"):
+        result = studio_extended_adapters.videocrypt_login(slug, token, user_id)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    if slug in ("videocrypt", "studylab"):
+        result = studio_extended_adapters.videocrypt_login(slug, token, user_id)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    if slug == "selectionway":
+        result = studio_extended_adapters.selectionway_login(username, password, token, user_id)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    # Route only truly generic AppX entries through the host-configurable
+    # adapter. Known AppX-family institutes retain their dedicated handlers
+    # (including PenPencil, TeachX/RWA and ClassX mappings).
+    generic_appx = (slug == "appx-universal" or
+                    ((provider_config or {}).get("adapter") == "appx" and
+                     slug not in PENPENCIL and slug not in RWA and slug not in CLASSX))
+    if generic_appx:
+        return _appx_universal_login(slug, username, password, token, provider_config, user_id)
+    if slug == "vidyagram":
+        http = requests.Session()
+        http.headers.update({"Origin": "https://www.vidyagram.online",
+                             "Referer": "https://www.vidyagram.online/",
+                             "Content-Type": "application/json",
+                             "Accept": "application/json, text/plain, */*",
+                             "User-Agent": "Mozilla/5.0"})
+        auth = token.strip().removeprefix("Bearer ").strip()
+        user_id = ""
+        if auth:
+            http.headers["Authorization"] = "Bearer " + auth
+        else:
+            if not username.strip() or not password:
+                raise ValueError("Vidyagram mobile/email and password, or a valid access token, are required.")
+            mobile_login = username.strip().isdigit()
+            endpoint = "/api/users/mobile-login" if mobile_login else "/api/users/login"
+            identity = username.strip()
+            body = ({"mobile": identity, "mobileNumber": identity, "phone": identity,
+                     "phoneNumber": identity, "username": identity, "password": password}
+                    if mobile_login else {"email": identity, "username": identity,
+                                          "mobile": identity, "password": password})
+            data = _json(http.post("https://backend.vidyagramar.com" + endpoint,
+                                   json=body, timeout=25), "Vidyagram login")
+            auth = _find_token(data)
+            if not auth:
+                raise ValueError("Vidyagram login response did not contain an access token.")
+            http.headers["Authorization"] = "Bearer " + auth
+            user = data.get("user") if isinstance(data.get("user"), dict) else {}
+            user_id = str(user.get("_id") or user.get("id") or "")
+        row = ProviderSession(slug, "vidyagram", http, user_id, auth, extra={"catalog": []})
+        return _store(row)
+    if slug in CLASSX or slug in RWA or slug == "samyak-ias":
+        if slug in RWA:
+            base = RWA[slug]
+            login_path = "/post/login"
+            kind = "appx"
+        elif slug == "samyak-ias":
+            base = "https://samyakapi.teachx.in"
+            login_path = "/pages/login2"
+            login_url = "https://samyak.teachx.in/pages/login2"
+            kind = "samyak"
+        else:
+            base, login_path, _ = CLASSX[slug]
+            login_url = base + "/" + login_path
+            kind = "classx"
+        if not username.strip() or not password:
+            raise ValueError("Email/mobile and password are required.")
+        http = cloudscraper.create_scraper()
+        headers = {"Auth-Key": "appxapi", "User-Id": "-2", "Authorization": "",
+                   "User_app_category": "", "Language": "en",
+                   "Content-Type": "application/x-www-form-urlencoded",
+                   "User-Agent": "okhttp/4.9.1", "Client-Service": "Appx"}
+        resp = http.post(login_url if slug == "samyak-ias" else base + login_path, data={"email": username.strip(), "password": password},
+                         headers=headers, timeout=(8, 25))
+        data = _json(resp, "Login").get("data") or {}
+        uid, auth = data.get("userid"), data.get("token")
+        if not uid or not auth:
+            raise ValueError("Provider login did not return a session token.")
+        http.headers.update({"Client-Service": "Appx", "Auth-Key": "appxapi",
+                             "User-Id": str(uid), "Authorization": str(auth),
+                             "User-Agent": "okhttp/4.9.1"})
+        return _store(ProviderSession(slug, kind, http, str(uid), str(auth), extra={"base": base}))
+    if slug in PENPENCIL:
+        cfg = PENPENCIL[slug]
+        http = requests.Session()
+        if token.strip():
+            access = token.strip().removeprefix("Bearer ").strip()
+        else:
+            if not username.strip() or not password:
+                raise ValueError("Username/mobile and password or an existing access token are required.")
+            auth_headers = {
+                "Host": "api.penpencil.xyz", "client-id": cfg["client"],
+                "client-version": cfg["version"], "user-agent": "Android",
+                "client-type": "MOBILE", "content-type": "application/json; charset=UTF-8",
+            }
+            auth_body = {"username": username.strip(), "otp": "", "organizationId": cfg["org"],
+                         "password": password, "client_id": "system-admin",
+                         "client_secret": "", "grant_type": "password"}
+            auth_data = _json(http.post("https://api.penpencil.xyz/v1/oauth/token",
+                                        json=auth_body, headers=auth_headers, timeout=25), "Login").get("data") or {}
+            access = auth_data.get("access_token")
+        if not access:
+            raise ValueError("PenPencil login did not return an access token.")
+        headers = {"Host": "api.penpencil.xyz", "authorization": "Bearer " + access,
+                   "client-id": cfg["client"], "client-version": cfg["version"],
+                   "user-agent": "Android", "client-type": "MOBILE",
+                   "device-meta": "{APP_VERSION:" + cfg["version"] + ",PACKAGE_NAME:" + cfg["package"] + "}",
+                   "content-type": "application/json; charset=UTF-8"}
+        http.headers.update(headers)
+        return _store(ProviderSession(slug, "penpencil", http, token=access, extra=cfg))
+    if slug == "careerwill":
+        if not username.strip() or not password:
+            raise ValueError("Email/mobile and password are required.")
+        http = requests.Session()
+        body = {"deviceType": "android", "password": password, "deviceIMEI": "studio-client",
+                "deviceModel": "Android", "deviceVersion": "Android", "email": username.strip(),
+                "deviceToken": ""}
+        headers = {"Appver": "1.55", "Apptype": "android", "Content-Type": "application/json; charset=UTF-8",
+                   "user-agent": "okhttp/5.0.0-alpha.2"}
+        data = _json(http.post("https://elearn.crwilladmin.com/api/v1/login-other",
+                               json=body, headers=headers, timeout=25), "CareerWill login").get("data") or {}
+        auth = data.get("token")
+        if not auth:
+            raise ValueError("CareerWill login did not return a token.")
+        return _store(ProviderSession(slug, "careerwill", http, token=str(auth)))
+    if slug == "classplus":
+        if not token.strip():
+            raise ValueError("Classplus access token is required.")
+        http = requests.Session()
+        http.headers.update({"x-access-token": token.strip(), "api-version": "28",
+                             "accept": "application/json, text/plain, */*", "region": "IN",
+                             "origin": "https://web.classplusapp.com", "referer": "https://web.classplusapp.com/",
+                             "user-agent": "Mozilla/5.0"})
+        return _store(ProviderSession(slug, "classplus", http, token=token.strip()))
+    if slug == "exampur":
+        if not username.strip() or not password:
+            raise ValueError("Email/mobile and password are required.")
+        http = cloudscraper.create_scraper()
+        body = {"phone_ext": "91", "phone": username.strip(), "email": username.strip(), "password": password}
+        headers = {"appauthtoken": "no_token", "User-Agent": "Dart/2.15(dart:io)",
+                   "content-type": "application/json; charset=UTF-8"}
+        data = _json(http.post("https://auth.exampurcache.xyz/auth/login", json=body,
+                               headers=headers, timeout=25), "Exampur login").get("data") or {}
+        auth = data.get("authToken")
+        if not auth:
+            raise ValueError("Exampur login did not return an auth token.")
+        http.headers.update({"appauthtoken": str(auth), "User-Agent": "Dart/2.15(dart:io)"})
+        return _store(ProviderSession(slug, "exampur", http, token=str(auth)))
+    if slug == "chandra":
+        if not username.strip() or not password:
+            raise ValueError("Mobile number and password are required.")
+        app_auth = os.environ.get("CHANDRA_APP_AUTH", "").strip()
+        if not app_auth:
+            raise ValueError("Set CHANDRA_APP_AUTH on the server before using Chandra.")
+        http = requests.Session()
+        body = {"mobile": username.strip(), "password": password, "android_id": "studio-client"}
+        headers = {"Auth": app_auth, "Content-Type": "application/json"}
+        data = _json(http.post("https://api.chandrainstitute.com/api/v2/api.php/user/login",
+                               data=json.dumps(body), headers=headers, timeout=25), "Chandra login").get("response") or {}
+        uid, auth = data.get("u_id"), data.get("auth_token")
+        if not uid or not auth:
+            raise ValueError("Chandra login did not return a session.")
+        return _store(ProviderSession(slug, "chandra", http, str(uid), str(auth)))
+    if provider_config and provider_config.get("adapter") == "custom_rest":
+        return _custom_login(slug, username, password, token, provider_config)
+    raise ValueError("This provider does not have a web adapter yet.")
+
+
+def batches(session_id: str) -> List[Dict[str, str]]:
+    row = _get(session_id)
+    if row.kind == "videocrypt":
+        return studio_extended_adapters.videocrypt_batches(row)
+    if row.kind == "graphy": return studio_extended_adapters.graphy_batches(row)
+    if row.kind == "trainercentral": return studio_extended_adapters.trainercentral_batches(row)
+    if row.kind == "utkarsh": return studio_extended_adapters.utkarsh_batches(row)
+    if row.kind == "selectionway":
+        return studio_extended_adapters.selectionway_batches(row)
+    if row.kind in ("extended_moodle", "extended_kgs"):
+        return studio_extended_adapters.batches(row)
+    if row.kind == "vidyagram":
+        return _vidyagram_catalog(row)
+    if row.kind == "appx_universal":
+        base = row.extra["base"]
+        rows_by_id: Dict[str, Dict[str, Any]] = {}
+        errors = []
+        # Probe both catalog endpoints and both folder modes; merge by course ID.
+        for path in ("/get/mycoursev2", "/get/mycourse"):
+            for folder_mode in ("0", "1", ""):
+                params = {"userid": row.user_id}
+                if folder_mode:
+                    params["folder_wise_course"] = folder_mode
+                try:
+                    payload = _json(row.http.get(base + path, params=params, timeout=25),
+                                    "AppX batch list")
+                    for item in _find_array(payload):
+                        if not isinstance(item, dict):
+                            continue
+                        ident = str(item.get("id") or item.get("courseid") or
+                                    item.get("course_id") or item.get("courseId") or "")
+                        if ident:
+                            rows_by_id.setdefault(ident, item)
+                except Exception as exc:
+                    errors.append(str(exc)[:100])
+        if not rows_by_id:
+            detail = errors[-1] if errors else "empty catalog"
+            raise ValueError("AppX host returned no batches from mycoursev2/mycourse: " + detail)
+        return [
+            {"id": ident,
+             "name": str(item.get("course_name") or item.get("courseName") or
+                         item.get("batch_name") or item.get("batchName") or item.get("name") or "Untitled batch")}
+            for ident, item in rows_by_id.items()
+        ]
+    if row.kind in ("classx", "appx", "samyak"):
+        base = row.extra["base"]
+        path = "get/mycourseweb" if row.kind == "samyak" else "get/mycourse"
+        data = _json(row.http.get(base + "/" + path, params={"userid": row.user_id}, timeout=25), "Batch list").get("data")
+        if not isinstance(data, list):
+            raise ValueError("Provider returned an invalid batch list.")
+        return [{"id": str(x.get("id", "")), "name": str(x.get("course_name") or "Untitled batch")}
+                for x in data if isinstance(x, dict) and x.get("id")]
+    if row.kind == "penpencil":
+        cfg = row.extra
+        params = {"mode": "1", "filter": "false", "exam": "", "amount": "",
+                  "organisationId": cfg["org"], "classes": "", "limit": "100", "page": "1",
+                  "programId": cfg["program"], "batchCategoryIds": cfg["category"]}
+        data = _json(row.http.get("https://api.penpencil.xyz/v3/batches/my-batches",
+                                  params=params, timeout=25), "Batch list").get("data")
+        return [{"id": str(x.get("_id", "")), "name": str(x.get("name") or "Untitled batch")}
+                for x in (data or []) if isinstance(x, dict) and x.get("_id")]
+    if row.kind == "careerwill":
+        data = _json(row.http.get("https://elearn.crwilladmin.com/api/v1/comp/my-batch",
+                                  params={"token": row.token}, timeout=25), "Batch list")
+        rows = (data.get("data") or {}).get("batchData") or []
+        return [{"id": str(x.get("id", "")), "name": str(x.get("batchName") or "Untitled batch")}
+                for x in rows if isinstance(x, dict) and x.get("id")]
+    if row.kind == "classplus":
+        data = _json(row.http.get("https://api.classplusapp.com/v2/batches/details",
+                                  params={"limit": 100, "offset": 0, "sortBy": "createdAt"}, timeout=25), "Batch list")
+        rows = (data.get("data") or {}).get("totalBatches") or []
+        return [{"id": str(x.get("batchId", "")), "name": str(x.get("batchName") or "Untitled batch")}
+                for x in rows if isinstance(x, dict) and x.get("batchId")]
+    if row.kind == "exampur":
+        data = _json(row.http.get("https://auth.exampurcache.xyz/mycourses", timeout=25), "Batch list").get("data") or []
+        return [{"id": str(x.get("_id", "")), "name": str(x.get("title") or "Untitled batch")}
+                for x in data if isinstance(x, dict) and x.get("_id")]
+    if row.kind == "custom_rest":
+        return _custom_batches(row)
+    if row.kind == "chandra":
+        headers = {"Auth": os.environ.get("CHANDRA_APP_AUTH", "").strip(), "token": row.token}
+        body = {"user_id": row.user_id, "course_type": "videos", "payment_type": "paid"}
+        data = _json(row.http.post("https://api.chandrainstitute.com/api/v2/api.php/get/all/course",
+                                   data=json.dumps(body), headers=headers, timeout=25),
+                     "Batch list").get("response") or []
+        return [{"id": str(x.get("cp_id") or ""), "name": str(x.get("title") or "Untitled batch")}
+                for x in data if isinstance(x, dict) and x.get("cp_id")]
+    return []
+
+
+def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
+    row = _get(session_id)
+    if row.kind == "videocrypt":
+        return studio_extended_adapters.videocrypt_extract(row, batch_id)
+    if row.kind == "graphy": return studio_extended_adapters.graphy_extract(row, batch_id)
+    if row.kind == "trainercentral": return studio_extended_adapters.trainercentral_extract(row, batch_id)
+    if row.kind == "utkarsh": return studio_extended_adapters.utkarsh_extract(row, batch_id)
+    if row.kind == "selectionway":
+        return studio_extended_adapters.selectionway_extract(row, batch_id)
+    if row.kind in ("extended_moodle", "extended_kgs"):
+        return studio_extended_adapters.extract(row, batch_id)
+    if not batch_id or len(batch_id) > 120:
+        raise ValueError("A valid batch ID is required.")
+    items: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+    title = "Batch " + batch_id
+
+    if row.kind == "vidyagram":
+        base = "https://backend.vidyagramar.com"
+        if batch_id == "VG-EBOOKS-PACK":
+            payload = _json(row.http.get(base + "/api/ebooks/all", timeout=35), "Vidyagram e-books")
+            title = "Vidyagram Free E-Books & Current Affairs PDFs"
+        else:
+            catalog = row.extra.get("catalog") or _vidyagram_catalog(row)
+            selected = next((x for x in catalog if _vidyagram_id(x) == batch_id), None)
+            if not selected:
+                raise ValueError("Batch is not present in the authenticated Vidyagram active catalog. Refresh batches and try again.")
+            title = _vidyagram_name(selected)
+            payload = selected
+            # The documented course-folders endpoint also serves the folder tree
+            # attached to a catalog entry. Keep catalog metadata as fallback.
+            try:
+                folder_response = row.http.get(base + "/api/course-folders/" + batch_id, timeout=30)
+                if 200 <= folder_response.status_code < 300:
+                    payload = _json(folder_response, "Vidyagram course folder")
+            except Exception:
+                pass
+        _vidyagram_walk(row, payload, items, {batch_id} if batch_id != "VG-EBOOKS-PACK" else set())
+        if not items:
+            warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
+    if row.kind == "appx_universal":
+        base = row.extra["base"]
+        try:
+            detail = _json(row.http.get(base + "/get/course_by_id",
+                                        params={"id": batch_id}, timeout=25),
+                           "Batch detail").get("data") or []
+            if isinstance(detail, list) and detail:
+                title = str(detail[0].get("course_name") or detail[0].get("courseName") or
+                             detail[0].get("name") or title)
+        except Exception as exc:
+            warnings.append("Batch detail unavailable: " + str(exc)[:120])
+
+        config = row.extra.get("provider_config") or {}
+        configured_concepts = config.get("concept_ids") or []
+        if isinstance(configured_concepts, str):
+            configured_concepts = [x.strip() for x in configured_concepts.split(",") if x.strip()]
+        if not configured_concepts:
+            configured_concepts = (["4"] if row.slug == "mission-institute" else
+                                   ["1", "4"] if row.slug == "appx-universal" else ["1"])
+        fallback_concepts = list(dict.fromkeys(str(x) for x in configured_concepts if str(x)))
+
+        subjects_by_id: Dict[str, Dict[str, Any]] = {}
+        subject_errors = []
+        for folder_mode in ("0", "1", ""):
+            params = {"courseid": batch_id}
+            if folder_mode:
+                params["folder_wise_course"] = folder_mode
+            try:
+                payload = _json(row.http.get(base + "/get/allsubjectfrmlivecourseclass",
+                                             params=params, timeout=25), "Subject list")
+                for subject in _find_array(payload):
+                    if not isinstance(subject, dict):
+                        continue
+                    ident = str(_appx_value(subject, "subjectid", "subject_id", "subjectId", "id"))
+                    if ident:
+                        subjects_by_id.setdefault(ident, subject)
+            except Exception as exc:
+                subject_errors.append(str(exc)[:100])
+        subjects = list(subjects_by_id.values())
+        if not subjects:
+            warnings.append("No subjects returned by this AppX host." +
+                            ((" " + subject_errors[-1]) if subject_errors else ""))
+
+        seen_urls = set()
+        decode_failures = 0
+        for sub in subjects:
+            sid = str(_appx_value(sub, "subjectid", "subject_id", "subjectId", "id"))
+            if not sid:
+                continue
+            topics_by_id: Dict[str, Dict[str, Any]] = {}
+            topic_errors = []
+            for folder_mode in ("0", "1", ""):
+                topic_params = {"courseid": batch_id, "subjectid": sid}
+                if folder_mode:
+                    topic_params["folder_wise_course"] = folder_mode
+                try:
+                    payload = _json(row.http.get(base + "/get/alltopicfrmlivecourseclass",
+                                                 params=topic_params, timeout=25), "Topic list")
+                    for topic in _find_array(payload):
+                        if not isinstance(topic, dict):
+                            continue
+                        ident = str(_appx_value(topic, "topicid", "topic_id", "topicId", "id"))
+                        if ident:
+                            topics_by_id.setdefault(ident, topic)
+                except Exception as exc:
+                    topic_errors.append(str(exc)[:100])
+            topics = list(topics_by_id.values())
+            if not topics and topic_errors:
+                warnings.append("Topic listing failed for subject {}: {}".format(sid, topic_errors[-1]))
+
+            for topic in topics:
+                tid = str(_appx_value(topic, "topicid", "topic_id", "topicId", "id"))
+                if not tid:
+                    continue
+                concept_ids = []
+                concept_error = ""
+                try:
+                    concept_payload = _json(row.http.get(
+                        base + "/get/allconceptfrmlivecourseclass",
+                        params={"courseid": batch_id, "subjectid": sid, "topicid": tid, "start": "-1"},
+                        timeout=25
+                    ), "Concept list")
+                    for concept in _find_array(concept_payload):
+                        if isinstance(concept, dict):
+                            cid = str(_appx_value(concept, "conceptid", "concept_id", "conceptId", "id"))
+                        else:
+                            cid = str(concept or "") if isinstance(concept, (str, int)) else ""
+                        if cid and cid not in concept_ids:
+                            concept_ids.append(cid)
+                except Exception as exc:
+                    concept_error = str(exc)[:120]
+
+                if not concept_ids:
+                    # Older AppX tenants use fixed concept IDs and may not expose
+                    # the all-concepts endpoint at all.
+                    concept_ids = fallback_concepts[:]
+                    if concept_error:
+                        warnings.append("Topic {} concept lookup unavailable; tried legacy IDs {}.".format(
+                            tid, ",".join(concept_ids)))
+
+                content_by_signature: Dict[str, Dict[str, Any]] = {}
+                content_errors = []
+                for cid in concept_ids:
+                    for folder_mode in ("0", "1", ""):
+                        mode_params = {
+                            "courseid": batch_id, "subjectid": sid, "topicid": tid,
+                            "conceptid": cid, "start": "-1",
+                        }
+                        if folder_mode:
+                            mode_params["folder_wise_course"] = folder_mode
+                        try:
+                            payload = _json(row.http.get(
+                                base + "/get/livecourseclassbycoursesubtopconceptapiv3",
+                                params=mode_params, timeout=30
+                            ), "Topic content")
+                            for resource in _find_array(payload):
+                                if not isinstance(resource, dict):
+                                    continue
+                                name = _appx_value(resource, "Title", "title", "name", "class_name")
+                                video_raw = _appx_value(resource, "download_link", "downloadLink",
+                                                        "embed_url", "embedUrl", "video_url", "videoUrl")
+                                pdf_raw = _appx_value(resource, "pdf_link", "pdfLink",
+                                                      "file_url", "fileUrl", "document_url")
+                                signature = str(_appx_value(resource, "id", "class_id", "classId") or name) + "|" + str(video_raw) + "|" + str(pdf_raw)
+                                content_by_signature.setdefault(signature, resource)
+                        except Exception as exc:
+                            content_errors.append(str(exc)[:120])
+
+                if not content_by_signature and content_errors:
+                    warnings.append("Skipped topic {}: {}".format(tid, content_errors[-1]))
+                    continue
+
+                for resource in content_by_signature.values():
+                    name = _appx_value(resource, "Title", "title", "name", "class_name") or "Untitled"
+                    fields = (
+                        (_appx_value(resource, "download_link", "downloadLink", "embed_url",
+                                     "embedUrl", "video_url", "videoUrl"), "video"),
+                        (_appx_value(resource, "pdf_link", "pdfLink", "file_url", "fileUrl",
+                                     "document_url"), "pdf"),
+                    )
+                    for raw_link, kind in fields:
+                        if not raw_link:
+                            continue
+                        link = _decrypt_appx(raw_link)
+                        if not link:
+                            decode_failures += 1
+                            continue
+                        if link in seen_urls:
+                            continue
+                        seen_urls.add(link)
+                        _item(items, name, link, kind,
+                              subject=_appx_value(sub, "subject_name", "subjectName", "name"),
+                              topic=_appx_value(topic, "topic_name", "topicName", "name"))
+                    if len(items) >= MAX_ITEMS:
+                        warnings.append("Stopped at the 12,000-resource safety limit.")
+                        return {"batch": {"id": batch_id, "name": title},
+                                "items": items, "warnings": warnings}
+
+        if decode_failures:
+            warnings.append("{} encrypted media field(s) could not be decoded or were not direct HTTP(S) URLs.".format(decode_failures))
+        if not items:
+            warnings.append("No direct media URLs found. Check this institute's concept IDs, folder mode and account access.")
+    if row.kind in ("classx", "appx", "samyak"):
+        base = row.extra["base"]
+        detail = _json(row.http.get(base + "/get/course_by_id", params={"id": batch_id}, timeout=25),
+                       "Batch detail").get("data") or []
+        if isinstance(detail, list) and detail:
+            title = str(detail[0].get("course_name") or title)
+        subjects = _json(row.http.get(base + "/get/allsubjectfrmlivecourseclass",
+                                      params={"courseid": batch_id}, timeout=25), "Subject list").get("data") or []
+        for sub in subjects:
+            sid = str(sub.get("subjectid") or "")
+            if not sid:
+                continue
+            topics = _json(row.http.get(base + "/get/alltopicfrmlivecourseclass",
+                                        params={"courseid": batch_id, "subjectid": sid}, timeout=25),
+                           "Topic list").get("data") or []
+            for topic in topics:
+                tid = str(topic.get("topicid") or "")
+                if not tid:
+                    continue
+                params = {"courseid": batch_id, "subjectid": sid, "topicid": tid, "start": "-1"}
+                data = _json(row.http.get(base + "/get/livecourseclassbycoursesubtopconceptapiv3",
+                                          params=params, timeout=30), "Topic content").get("data") or []
+                for resource in data:
+                    name = resource.get("Title") or "Untitled"
+                    video = _decrypt_appx(resource.get("download_link") or resource.get("embed_url"))
+                    pdf = _decrypt_appx(resource.get("pdf_link"))
+                    _item(items, name, video, "video", subject=sub.get("subject_name", ""), topic=topic.get("topic_name", ""))
+                    _item(items, name, pdf, "pdf", subject=sub.get("subject_name", ""), topic=topic.get("topic_name", ""))
+                    if len(items) >= MAX_ITEMS:
+                        warnings.append("Stopped at the 12,000-resource safety limit.")
+                        return {"batch": {"id": batch_id, "name": title}, "items": items, "warnings": warnings}
+    elif row.kind == "penpencil":
+        base = "https://api.penpencil.xyz"
+        detail = _json(row.http.get(f"{base}/v3/batches/{batch_id}/details", timeout=25), "Batch detail").get("data") or {}
+        title = str(detail.get("name") or title)
+        for sub in detail.get("subjects") or []:
+            sid = str(sub.get("_id") or "")
+            if not sid:
+                continue
+            for content_type in ("videos", "notes"):
+                for page in range(1, 51):
+                    data = _json(row.http.get(f"{base}/v2/batches/{batch_id}/subject/{sid}/contents",
+                                              params={"page": page, "tag": "", "contentType": content_type},
+                                              timeout=25), "Course contents").get("data") or []
+                    if not data:
+                        break
+                    for item in data:
+                        url = item.get("url") or item.get("videoUrl") or item.get("fileUrl")
+                        _item(items, item.get("topic") or item.get("title"), url,
+                              "pdf" if content_type == "notes" else "video",
+                              subject=sub.get("name", ""))
+                    if len(data) < 20 or len(items) >= MAX_ITEMS:
+                        break
+    elif row.kind == "careerwill":
+        base = "https://elearn.crwilladmin.com/api/v1/comp"
+        topics = _json(row.http.get(f"{base}/batch-topic/{batch_id}",
+                                    params={"type": "class", "token": row.token}, timeout=25),
+                       "Topic list").get("data", {}).get("batch_topic", []) or []
+        for topic in topics:
+            tid = str(topic.get("id") or topic.get("topicId") or "")
+            if not tid:
+                continue
+            detail = _json(row.http.get(f"{base}/batch-detail/{batch_id}",
+                                        params={"redirectBy": "mybatch", "topicId": tid, "token": row.token},
+                                        timeout=30), "Topic content")
+            _walk_urls(detail, items, str(topic.get("topicName") or "Lesson"))
+    elif row.kind == "classplus":
+        root = _json(row.http.get("https://api.classplusapp.com/v2/course/content/get",
+                                  params={"courseId": batch_id}, timeout=25), "Course content")
+        title = str((root.get("data") or {}).get("name") or title)
+        _classplus_walk(row, batch_id, (root.get("data") or {}).get("courseContent") or [], items, set())
+    elif row.kind == "exampur":
+        subjects = _json(row.http.get(f"https://auth.exampurcache.xyz/course_subject/{batch_id}", timeout=25),
+                         "Subject list").get("data") or []
+        for subject in subjects:
+            sid = str(subject.get("_id") or "")
+            chapters = _json(row.http.get(f"https://auth.exampurcache.xyz/course_material/chapter/{sid}/{batch_id}",
+                                          timeout=25), "Chapter list").get("data") or []
+            for chapter in chapters:
+                cid = str(chapter.get("_id") or chapter.get("id") or chapter)
+                material = _json(row.http.get(f"https://auth.exampurcache.xyz/course_material/material/{sid}/{batch_id}/{cid}",
+                                              timeout=25), "Chapter material")
+                _walk_urls(material, items, str(subject.get("title") or "Lesson"))
+    elif row.kind == "custom_rest":
+        payload = _custom_extract(row, batch_id)
+        _walk_urls(payload, items, "Resource")
+    elif row.kind == "chandra":
+        auth = {"Auth": os.environ.get("CHANDRA_APP_AUTH", "").strip(), "token": row.token}
+        subjects = _json(row.http.get(
+            "https://api.chandrainstitute.com/pdo/api/api.php/get/list/subjects/videos/all/" + batch_id,
+            headers=auth, timeout=25), "Subject list").get("response") or []
+        for sub in subjects:
+            sid = str(sub.get("subject_id") or "")
+            if not sid:
+                continue
+            body = {"course_id": batch_id, "subject_id": sid, "u_id": row.user_id}
+            chapters = _json(row.http.post(
+                "https://api.chandrainstitute.com/api/v2/api.php/get/class/all/chapters/list",
+                data=json.dumps(body), headers=auth, timeout=25), "Chapter list").get("response") or []
+            for chapter in chapters:
+                try:
+                    video_id = base64.b64decode(str(chapter.get("youtubeId") or "")).decode("utf-8")
+                except Exception:
+                    video_id = ""
+                if video_id:
+                    _item(items, chapter.get("chapter_name"), "https://youtu.be/" + video_id,
+                          "video", subject=sub.get("subject_name", ""))
+    return {"batch": {"id": batch_id, "name": title}, "items": items, "warnings": warnings}
+
+
+def _walk_urls(value: Any, items: list, prefix: str = "Resource") -> None:
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if isinstance(child, str) and _safe_url(child):
+                kind = "pdf" if "pdf" in key.lower() or child.lower().split("?")[0].endswith(".pdf") else "video"
+                _item(items, value.get("title") or value.get("topicName") or prefix, child, kind)
+            elif isinstance(child, (dict, list)):
+                _walk_urls(child, items, str(value.get("title") or value.get("topicName") or prefix))
+    elif isinstance(value, list):
+        for child in value:
+            _walk_urls(child, items, prefix)
+
+
+def _classplus_walk(row: ProviderSession, course_id: str, nodes: list, items: list, seen: set) -> None:
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        name = node.get("name") or node.get("title") or "Resource"
+        resources = node.get("resources") or {}
+        for video in resources.get("videos") or []:
+            if isinstance(video, dict):
+                _walk_urls(video, items, str(name))
+            elif isinstance(video, str):
+                _item(items, name, video, "video")
+        for file in resources.get("files") or []:
+            if isinstance(file, dict):
+                _walk_urls(file, items, str(name))
+            elif isinstance(file, str):
+                _item(items, name, file, "pdf")
+        node_id = str(node.get("id") or "")
+        if node_id and node_id not in seen and (node.get("contentType") == 1 or node.get("folderId")):
+            seen.add(node_id)
+            data = _json(row.http.get("https://api.classplusapp.com/v2/course/content/get",
+                                      params={"courseId": course_id, "folderId": node_id}, timeout=25),
+                         "Folder content").get("data") or {}
+            _classplus_walk(row, course_id, data.get("courseContent") or [], items, seen)
+
+def _custom_endpoint(base: str, path: str) -> str:
+    from urllib.parse import urljoin, urlparse
+    if not base.startswith("https://") or not path or path.startswith("//"):
+        raise ValueError("Custom REST adapter requires an HTTPS base URL and relative endpoint paths.")
+    url = urljoin(base.rstrip("/") + "/", path.lstrip("/"))
+    if urlparse(url).netloc != urlparse(base).netloc:
+        raise ValueError("Custom REST endpoint must remain on the configured host.")
+    return url
+
+
+def _find_array(value: Any) -> list:
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        for key in ("batches", "courses", "items", "results", "data", "courseList"):
+            if key in value:
+                found = _find_array(value[key])
+                if found:
+                    return found
+        for child in value.values():
+            if isinstance(child, (dict, list)):
+                found = _find_array(child)
+                if found:
+                    return found
+    return []
+
+
+def _find_token(value: Any) -> str:
+    if isinstance(value, dict):
+        for key in ("access_token", "accessToken", "token", "authToken", "auth_token", "jwt", "jwtToken"):
+            if value.get(key):
+                return str(value[key])
+        for child in value.values():
+            found = _find_token(child)
+            if found:
+                return found
+    return ""
+
+
+def _custom_login(slug: str, username: str, password: str, token: str,
+                  config: Dict[str, Any]) -> Dict[str, Any]:
+    base = str(config.get("base_url") or "").rstrip("/")
+    mode = str(config.get("auth_mode") or "none")
+    http = requests.Session()
+    auth_token = token.strip()
+    if mode == "login_token":
+        path = str(config.get("login_path") or "")
+        if not username.strip() or not password or not path:
+            raise ValueError("Custom REST login needs username, password and login endpoint.")
+        url = _custom_endpoint(base, path)
+        response = http.post(url, json={"email": username.strip(), "username": username.strip(),
+                                        "phone": username.strip(), "password": password}, timeout=25)
+        data = _json(response, "Custom provider login")
+        auth_token = _find_token(data)
+        if not auth_token and not http.cookies:
+            raise ValueError("Login response did not include a recognized token or session cookie.")
+    elif mode in ("bearer", "header"):
+        if not auth_token:
+            raise ValueError("A runtime access token is required.")
+    if mode == "bearer" and auth_token:
+        http.headers["Authorization"] = "Bearer " + auth_token
+    elif mode == "header" and auth_token:
+        http.headers["Authorization"] = auth_token
+    return _store(ProviderSession(slug, "custom_rest", http, token=auth_token,
+                                  extra={"config": config, "base": base}))
+
+
+def _custom_batches(row: ProviderSession) -> List[Dict[str, str]]:
+    config = row.extra["config"]
+    path = str(config.get("batches_path") or "")
+    if not path:
+        raise ValueError("Configure the batch-list endpoint for this provider.")
+    response = row.http.get(_custom_endpoint(row.extra["base"], path), timeout=25)
+    data = _json(response, "Custom batch list")
+    rows = _find_array(data)
+    result = []
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        ident = item.get("id") or item.get("batchId") or item.get("courseId") or item.get("_id")
+        name = item.get("name") or item.get("batchName") or item.get("course_name") or item.get("title")
+        if ident:
+            result.append({"id": str(ident), "name": str(name or "Untitled batch")})
+    return result
+
+
+def _custom_extract(row: ProviderSession, batch_id: str) -> Any:
+    config = row.extra["config"]
+    path = str(config.get("contents_path") or "")
+    if not path:
+        raise ValueError("Configure the content endpoint for this provider.")
+    path = path.replace("{batch_id}", batch_id).replace("{course_id}", batch_id)
+    url = _custom_endpoint(row.extra["base"], path)
+    response = row.http.get(url, params={"batch_id": batch_id, "batchId": batch_id,
+                                         "course_id": batch_id, "courseId": batch_id}, timeout=35)
+    return _json(response, "Custom course content")

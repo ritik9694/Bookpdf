@@ -1,0 +1,306 @@
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+let items=[],providers=[];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const typ=u=>{const s=String(u).toLowerCase().split("?")[0];return s.includes(".pdf")||s.includes("pdf")?"pdf":(/\.m3u8|\.mp4|\.mpd|\/videos\//.test(s)?"video":"other")};
+function update(){const tgCount=$("#tgQueueCount");if(tgCount)tgCount.textContent=items.length+" ITEMS";const tgPublish=$("#tgPublish");if(tgPublish)tgPublish.disabled=items.length===0 || ($("#tgConnection") && $("#tgConnection").textContent!=="CHANNEL READY");const v=items.filter(x=>x.type==="video").length,p=items.filter(x=>x.type==="pdf").length;
+ $("#total").textContent=items.length;$("#videos").textContent=v;$("#pdfs").textContent=p;$("#others").textContent=items.length-v-p;$("#count").textContent=items.length+" ITEMS";
+ const f=$("#filter").value,q=$("#search").value.toLowerCase(),a=items.map((x,i)=>({...x,i})).filter(x=>(f==="all"||x.type===f)&&(x.name+" "+x.url).toLowerCase().includes(q));
+ $("#shown").textContent=a.length+" shown / "+items.length+" total";
+ $("#rows").innerHTML=a.length?a.map(x=>'<tr><td>'+esc(x.name)+'</td><td><span class="chip '+esc(x.type)+'">'+esc(x.type.toUpperCase())+'</span></td><td class="url" title="'+esc(x.url)+'">'+esc(x.url)+'</td><td><button class="del" data-del="'+x.i+'">×</button></td></tr>').join(""):'<tr><td colspan="4" class="empty">No matching resources</td></tr>'}
+function parse(){let n=0;$("#source").value.split(/\r?\n/).forEach(line=>{line=line.trim();if(!line)return;const m=line.match(/^(.*?)\s*[:|]\s*(https?:\/\/\S+)$/i),u=m?m[2]:(line.match(/https?:\/\/\S+/i)||[])[0];if(!u)return;items.push({name:m?m[1].trim():(u.split("/").pop().split("?")[0]||"Resource "+(items.length+1)),url:u,type:typ(u)});n++});$("#source").value="";update();alert(n+" link(s) parsed")}
+function view(v){$$(".view").forEach(x=>x.classList.toggle("active",x.id===v));$("nav button").forEach(x=>x.classList.toggle("active",x.dataset.view===v));$("#title").textContent=({overview:"Overview",batch:"Batch Extractor",telegram:"Telegram Bot",cipher:"Cipher Lab",providers:"Provider Adapters",export:"Export & Commands"})[v];$("#side").classList.remove("open")}
+$$("nav button").forEach(b=>b.onclick=()=>view(b.dataset.view));$$("[data-go]").forEach(b=>b.onclick=()=>view(b.dataset.go));$("#menu").onclick=()=>$("#side").classList.toggle("open");
+$("#parse").onclick=parse;$("#clearSource").onclick=()=>$("#source").value="";$("#filter").onchange=update;$("#search").oninput=update;
+$("#rows").onclick=e=>{const b=e.target.closest("[data-del]");if(b){items.splice(+b.dataset.del,1);update()}};
+$("#clearBatch").onclick=()=>{if(confirm("Clear all batch items?")){items=[];update()}};
+$("#sample").onclick=()=>{items=[{name:"Sample lecture",url:"https://cdn.example.com/lesson/master.m3u8",type:"video"},{name:"Class notes",url:"https://cdn.example.com/notes.pdf",type:"pdf"}];$("#batchName").value="Studio Demo Batch";$("#batchId").value="DEMO-001";update();view("batch")};
+$("#import").onclick=()=>$("#file").click();$("#file").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text()),a=Array.isArray(d)?d:(d.items||[]);items=a.map((x,i)=>{const u=x.url||x.link||x.download_link||"";return{name:x.name||x.title||"Resource "+(i+1),url:u,type:x.type||typ(u)}}).filter(x=>x.url);if(d.batch){$("#batchName").value=d.batch.name||"Imported Batch";$("#batchId").value=d.batch.id||"";$("#description").value=d.batch.description||""}update();alert("Imported "+items.length+" items")}catch(err){alert("Invalid JSON: "+err.message)}e.target.value=""};
+function manifest(){return{schemaVersion:1,batch:{name:$("#batchName").value,id:$("#batchId").value,description:$("#description").value},items,total:items.length,generatedAt:new Date().toISOString()}}
+function save(name,data,type){const a=document.createElement("a"),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+$("#json").onclick=()=>save("batch-manifest.json",JSON.stringify(manifest(),null,2),"application/json");$("#txt").onclick=()=>save("batch-links.txt",items.map(x=>x.name+":"+x.url).join("\n"),"text/plain");
+async function loadProviders(){try{const r=await fetch("/api/providers");if(!r.ok)throw Error("API "+r.status);const d=await r.json();providers=d.providers||[];renderProviders();renderWebProviderOptions();webProviderFields();$("#apiStatus").textContent="Connected · "+providers.length+" institutes"}catch(e){$("#apiStatus").textContent="API offline · run the Studio server to manage institutes";$("#providerList").innerHTML='<div class="notice"><b>Server not connected</b><span>Start with: uvicorn studio_api:app --host 0.0.0.0 --port 8000</span></div>'}}
+function renderProviders(){const badge=p=>p.status==="web_api_ready"?"WEB API READY":p.status==="existing_telegram"?"TELEGRAM HANDLER · WEB API NOT WIRED":"CONFIGURATION ONLY";
+ $("#providerList").innerHTML=providers.length?providers.map(p=>'<article class="provider"><div class="providerTop"><b>'+esc(p.name)+'</b><span class="providerState">'+esc(badge(p))+'</span></div><p>'+esc(p.notes||p.adapter)+'</p><small>'+esc(p.adapter.toUpperCase())+' · '+esc(p.slug)+'</small><button class="removeProvider" data-remove="'+esc(p.slug)+'">Remove</button></article>').join(""):'<div class="empty">No institutes registered yet.</div>'}
+$("#addProvider").onclick=()=>$("#providerForm").hidden=!$("#providerForm").hidden;
+$("#cancelProvider").onclick=()=>$("#providerForm").hidden=true;
+$("#providerForm").onsubmit=async e=>{e.preventDefault();const token=prompt("Studio admin token (STUDIO_ADMIN_TOKEN):");if(!token)return;
+ const payload={name:$("#pName").value.trim(),slug:$("#pSlug").value.trim().toLowerCase().replace(/\s+/g,"-"),adapter:$("#pAdapter").value,base_url:$("#pBase").value.trim(),login_path:$("#pLogin").value.trim(),batches_path:$("#pBatches").value.trim(),contents_path:$("#pContents").value.trim(),auth_mode:$("#pAuth").value,resource_types:$$("[name=pType]:checked").map(x=>x.value),notes:$("#pNotes").value.trim()};
+ try{const r=await fetch("/api/providers",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify(payload)}),d=await r.json();if(!r.ok)throw Error(d.detail||"Save failed");alert(d.message);$("#providerForm").reset();$("#providerForm").hidden=true;await loadProviders()}catch(err){alert("Institute save failed: "+err.message)}};
+$("#providerList").onclick=async e=>{const b=e.target.closest("[data-remove]");if(!b)return;if(!confirm("Remove "+b.dataset.remove+" from registry?"))return;const token=prompt("Studio admin token (STUDIO_ADMIN_TOKEN):");if(!token)return;try{const r=await fetch("/api/providers/"+encodeURIComponent(b.dataset.remove),{method:"DELETE",headers:{"Authorization":"Bearer "+token}}),d=await r.json();if(!r.ok)throw Error(d.detail||"Delete failed");await loadProviders()}catch(err){alert(err.message)}};
+$("#clearCipher").onclick=()=>{$("#cipherInput").value="";$("#cipherOutput").value="";$("#cipherStatus").textContent=""};
+$("#decode").onclick=async()=>{try{const r=await fetch("/api/decode/mgconcept",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payload:$("#cipherInput").value.trim()})}),d=await r.json();if(!r.ok)throw Error(d.detail||"Decode failed");$("#cipherOutput").value=d.decoded;$("#cipherStatus").textContent="Decoded successfully (server-side)"}catch(e){$("#cipherOutput").value="";$("#cipherStatus").textContent="Decode failed: "+e.message}};
+
+let mgSessionId="";
+async function mgRequest(path,body){
+ const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+ const d=await r.json();if(!r.ok)throw Error(d.detail||"Request failed");return d;
+}
+function mgStatus(message){$("#mgSessionStatus").textContent=message}
+$("#mgLogin").onclick=async()=>{
+ const email=$("#mgEmail").value.trim(),password=$("#mgPassword").value;
+ if(!email||!password){mgStatus("Enter your account email/phone and password.");return}
+ $("#mgLogin").disabled=true;mgStatus("Signing in securely…");
+ try{
+  const d=await mgRequest("/api/adapters/mgconcept/login",{email,password});
+  mgSessionId=d.session_id;$("#mgPassword").value="";
+  const b=await mgRequest("/api/adapters/mgconcept/batches",{session_id:mgSessionId});
+  $("#mgBatch").innerHTML='<option value="">Select a batch…</option>'+b.batches.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.id)+'</option>').join("");
+  $("#mgBatch").disabled=false;$("#mgLogout").disabled=false;
+  $("#mgExtract").disabled=false;mgStatus("Signed in. "+b.batches.length+" batch(es) loaded. Session expires after 30 minutes of inactivity.");
+ }catch(e){if(mgSessionId){try{await mgRequest("/api/adapters/mgconcept/logout",{session_id:mgSessionId})}catch(ignore){}}mgSessionId="";$("#mgBatch").innerHTML='<option value="">Sign in first</option>';$("#mgBatch").disabled=true;$("#mgLogout").disabled=true;$("#mgExtract").disabled=true;mgStatus("Login failed: "+e.message)}
+ finally{$("#mgLogin").disabled=false}
+};
+$("#mgExtract").onclick=async()=>{
+ const batchId=$("#mgBatch").value;if(!mgSessionId||!batchId){$("#mgExtractStatus").textContent="Sign in and select a batch first.";return}
+ $("#mgExtract").disabled=true;$("#mgExtractStatus").textContent="Reading subjects, topics and resource links…";
+ try{
+  const d=await mgRequest("/api/adapters/mgconcept/extract",{session_id:mgSessionId,batch_id:batchId});
+  const got=(d.items||[]).map(x=>({name:x.name,url:x.url,type:x.type,subject:x.subject,topic:x.topic}));
+  items=items.concat(got);$("#batchName").value=d.batch?.name||"MGConcept Batch";$("#batchId").value=batchId;
+  update();view("batch");
+  $("#mgExtractStatus").textContent="Imported "+got.length+" links. "+(d.warnings?.length?d.warnings.length+" item(s) skipped; return to Provider Adapters for details.":"No decoding warnings.");
+ }catch(e){$("#mgExtractStatus").textContent="Extraction failed: "+e.message}
+ finally{$("#mgExtract").disabled=false}
+};
+$("#mgLogout").onclick=async()=>{
+ if(mgSessionId){try{await mgRequest("/api/adapters/mgconcept/logout",{session_id:mgSessionId})}catch(e){}}
+ mgSessionId="";$("#mgBatch").innerHTML='<option value="">Sign in first</option>';$("#mgBatch").disabled=true;
+ $("#mgLogout").disabled=true;$("#mgExtract").disabled=true;mgStatus("Signed out. Server-side session cleared.");
+};
+
+
+/* Unified web provider adapter workbench */
+let webSessionId="", appxValidTokens=[];
+const webTokenOnly=new Set(["physics-wallah","khan-gs","classplus"]);
+function webStatus(s){$("#webSessionStatus").textContent=s}
+function renderWebProviderOptions(){
+ const select=$("#webProvider"),known=new Set([...select.options].map(o=>o.value));
+ providers.filter(p=>p.status==="web_api_ready"&&(p.adapter==="custom_rest"||p.adapter==="vidyagram"||p.adapter==="moodle"||p.adapter==="kgs"||p.adapter==="selectionway"||p.adapter==="videocrypt")&&!known.has(p.slug)).forEach(p=>{
+  const opt=document.createElement("option");opt.value=p.slug;opt.textContent=p.name+" · "+(p.adapter==="moodle"?"Moodle":p.adapter==="kgs"?"KGS":p.adapter==="selectionway"?"SelectionWay":p.adapter==="videocrypt"?"VideoCrypt":"Custom REST");select.appendChild(opt);
+ });
+}
+function webProviderFields(){
+ const slug=$("#webProvider").value, p=providers.find(x=>x.slug===slug), mode=p?.auth_mode||"login_token";
+ const appx=slug==="appx-universal"||slug==="parmar-academy";
+ $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
+ $("#webBaseUrl").placeholder=slug==="moodle"?"https://your-moodle-domain.com":slug==="graphy"?"https://your-graphy-portal.com":slug==="trainercentral"?"https://your-trainercentral-portal.com":slug==="utkarsh"?"https://e-utkarsh.com":"https://institute-api-origin.com";
+ $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
+ $("#webUserIdWrap").hidden=!(appx||slug==="selectionway"||slug==="videocrypt");
+ $("#appxTokenFileWrap").hidden=!appx;
+ if(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh") $("#webBaseUrl").value=p?.base_url||"";
+ const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
+ $("#webTokenWrap").hidden=!(tokenOnly||appx||slug==="selectionway"||slug==="videocrypt"||slug==="graphy"||slug==="trainercentral");
+ $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
+ $("#webPasswordWrap").hidden=tokenOnly||noAuth;
+ $("#webToken").placeholder=appx?"Optional AppX access token":slug==="selectionway"?"Optional existing SelectionWay JWT":slug==="videocrypt"?"Your VideoCrypt/Study LAB JWT":slug==="graphy"?"Optional cookie/JWT or MID|API key":slug==="trainercentral"?"Optional session cookie/JWT":"Existing bearer/access token";
+ $("#webUsername").placeholder=slug==="vidyagram"?"Vidyagram registered mobile number or email":"Registered email or mobile";
+}
+async function webRequest(path,body){
+ const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok)throw Error(d.detail||"Provider request failed ("+r.status+")");
+ return d;
+}
+$("#webProvider").onchange=()=>{
+ if(webSessionId){webStatus("Sign out before switching provider.");return}
+ webProviderFields();
+};
+webProviderFields();
+$("#webLogin").onclick=async()=>{
+ const slug=$("#webProvider").value,username=$("#webUsername").value.trim(),
+       password=$("#webPassword").value,token=$("#webToken").value.trim();
+ const cfg=providers.find(x=>x.slug===slug), mode=cfg?.auth_mode||"login_token";
+ const needsToken=webTokenOnly.has(slug)||mode==="bearer"||mode==="header";
+ const needsCredentials=!needsToken&&mode!=="none";
+ const appxLogin=slug==="appx-universal"||slug==="parmar-academy";
+ if(needsCredentials&&slug!=="selectionway"&&slug!=="videocrypt"&&slug!=="graphy"&&slug!=="trainercentral"&&((!username&&!(appxLogin&&token))||(!password&&!(appxLogin&&(token||username.includes("*")))))){webStatus("Enter ID*Password or an AppX access token.");return}
+ if(needsToken&&!token){webStatus("Paste the provider access token.");return}
+ $("#webLogin").disabled=true;webStatus("Connecting securely…");
+ try{
+  const base_url=(slug==="appx-universal"||slug==="parmar-academy"||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh")?$("#webBaseUrl").value.trim():"";
+  const user_id=$("#webUserId").value.trim();
+  const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token,base_url,user_id});
+  webSessionId=d.session_id;$("#webPassword").value="";$("#webToken").value="";
+  const b=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/batches",{session_id:webSessionId});
+  $("#webBatch").innerHTML='<option value="">Select a batch…</option>'+(b.batches||[]).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.id)+'</option>').join("");
+  $("#webBatch").disabled=false;$("#webLogout").disabled=false;$("#webExtract").disabled=false;
+  $("#webProvider").disabled=true;webStatus("Connected · "+(b.batches||[]).length+" batch(es) loaded. Session expires after 30 minutes idle.");
+ }catch(e){if(webSessionId){try{await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/logout",{session_id:webSessionId})}catch(ignore){}}
+  webSessionId="";$("#webBatch").innerHTML='<option value="">Sign in first</option>';$("#webBatch").disabled=true;
+  $("#webLogout").disabled=true;$("#webExtract").disabled=true;webStatus("Connection failed: "+e.message)}
+ finally{$("#webLogin").disabled=false}
+};
+$("#webExtract").onclick=async()=>{
+ const slug=$("#webProvider").value,batchId=$("#webBatch").value;
+ if(!webSessionId||!batchId){$("#webExtractStatus").textContent="Sign in and select a batch first.";return}
+ $("#webExtract").disabled=true;$("#webExtractStatus").textContent="Extracting subjects, topics and resource links…";
+ try{
+  const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/extract",{session_id:webSessionId,batch_id:batchId});
+  const got=(d.items||[]).map(x=>({name:x.name,url:x.url,type:x.type,subject:x.subject,topic:x.topic}));
+  items=items.concat(got);$("#batchName").value=d.batch?.name||"Imported Batch";$("#batchId").value=batchId;
+  update();view("batch");
+  $("#webExtractStatus").textContent="Imported "+got.length+" links. "+((d.warnings||[]).length?(d.warnings||[]).length+" warning(s): "+d.warnings.slice(0,3).join(" · "):"No extraction warnings.");
+ }catch(e){$("#webExtractStatus").textContent="Extraction failed: "+e.message}
+ finally{$("#webExtract").disabled=false}
+};
+$("#webLogout").onclick=async()=>{
+ const slug=$("#webProvider").value;
+ if(webSessionId){try{await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/logout",{session_id:webSessionId})}catch(e){}}
+ webSessionId="";$("#webBatch").innerHTML='<option value="">Sign in first</option>';$("#webBatch").disabled=true;
+ $("#webLogout").disabled=true;$("#webExtract").disabled=true;$("#webProvider").disabled=false;
+ webStatus("Signed out. Temporary server session cleared.");
+};
+
+
+const appxTokenFile=$("#appxTokenFile");
+if(appxTokenFile) appxTokenFile.onchange=async e=>{
+ const file=e.target.files?.[0]; if(!file)return;
+ const host=$("#webBaseUrl").value.trim(), provider=$("#webProvider").value;
+ if(!host){webStatus("Enter the AppX institute API host first.");e.target.value="";return}
+ let entries=[];
+ try{
+  const raw=await file.text();
+  if(file.name.toLowerCase().endsWith(".json")){
+   const data=JSON.parse(raw), source=Array.isArray(data)?data:(data.tokens||data.items||[]);
+   entries=source.map(x=>typeof x==="string"?{token:x,user_id:""}:
+    {token:x?.token||x?.auth||x?.access_token||"",user_id:String(x?.user_id||x?.userid||x?.userId||"")}).filter(x=>x.token);
+  }else entries=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(token=>({token,user_id:""}));
+ }catch(err){webStatus("Token file error: "+err.message);e.target.value="";return}
+ entries=entries.slice(0,500);
+ if(!entries.length){webStatus("No token entries found in this file.");e.target.value="";return}
+ appxValidTokens=[];
+ $("#appxTokenResults").hidden=true;
+ const groups=[];
+ for(let i=0;i<entries.length;i+=4)groups.push(entries.slice(i,i+4));
+ let valid=0,failed=0,empty=0,checked=0;
+ webStatus("Checking "+entries.length+" token(s) · max 4 parallel requests…");
+ for(const group of groups){
+  const results=await Promise.all(group.map(async candidate=>{
+   let sid="";
+   try{
+    const login=await webRequest("/api/adapters/"+encodeURIComponent(provider)+"/login",{
+     token:candidate.token,base_url:host,user_id:candidate.user_id||$("#webUserId").value.trim()
+    });
+    sid=login.session_id;
+    const batchData=await webRequest("/api/adapters/"+encodeURIComponent(provider)+"/batches",{session_id:sid});
+    return {ok:true,count:(batchData.batches||[]).length,token:candidate.token,user_id:candidate.user_id};
+   }catch(err){return {ok:false,error:err.message}}
+   finally{if(sid){try{await webRequest("/api/adapters/"+encodeURIComponent(provider)+"/logout",{session_id:sid})}catch(ignore){}}}
+  }));
+  for(const result of results){
+   checked++;
+   if(result.ok&&result.count){valid++;appxValidTokens.push(result)}
+   else if(result.ok)empty++;else failed++;
+  }
+  webStatus("Checked "+checked+"/"+entries.length+" · valid "+valid+" · empty "+empty+" · failed "+failed);
+ }
+ const select=$("#appxValidTokens");
+ select.innerHTML=appxValidTokens.length?appxValidTokens.map((x,i)=>
+  '<option value="'+i+'">Token '+(i+1)+' · '+x.count+' batch(es) · …'+esc(x.token.slice(-5))+'</option>'
+ ).join(""):'<option value="">No valid token</option>';
+ $("#appxTokenResults").hidden=!appxValidTokens.length;
+ webStatus("Multi-token check complete · "+valid+" valid with batches · "+empty+" valid but empty · "+failed+" failed. Select a valid token to use it; tokens are not saved.");
+ e.target.value="";
+};
+$("#appxUseToken").onclick=()=>{
+ const index=Number($("#appxValidTokens").value), selected=appxValidTokens[index];
+ if(!selected){webStatus("Select a valid token first.");return}
+ $("#webToken").value=selected.token;
+ if(selected.user_id)$("#webUserId").value=selected.user_id;
+ webStatus("Validated token selected. Press Sign in & Load Batches to start its session.");
+};
+
+const freeTestFile=$("#freeTestFile"), freeTestStatus=$("#freeTestStatus");
+$("#freeTestImportBtn").onclick=async()=>{
+ const file=freeTestFile?.files?.[0];
+ if(!file){freeTestStatus.textContent="Select an HTML or TXT file first.";return}
+ freeTestStatus.textContent="Reading "+file.name+"…";
+ try{
+  const raw=await file.text(), found=[];
+  if(/\.html?$/i.test(file.name)){
+   const doc=new DOMParser().parseFromString(raw,"text/html");
+   doc.querySelectorAll("a[href]").forEach(a=>{
+    const href=a.getAttribute("href")||"";
+    if(/^https?:\/\//i.test(href)) found.push({name:(a.textContent||"").trim()||"Test resource",url:href});
+   });
+  }else{
+   raw.split(/\r?\n/).forEach((line,index)=>{
+    const text=line.trim();if(!text)return;
+    const match=text.match(/^(.*?)\s*[:|]\s*(https?:\/\/\S+)$/i);
+    const url=match?match[2]:(text.match(/https?:\/\/\S+/i)||[])[0];
+    if(url)found.push({name:match?match[1].trim():(url.split("/").pop().split("?")[0]||"Test resource "+(index+1)),url});
+   });
+  }
+  const unique=new Map();
+  found.forEach(x=>{if(!unique.has(x.url))unique.set(x.url,{...x,type:typ(x.url),source:"free-test-series"})});
+  const imported=[...unique.values()];
+  items=items.concat(imported);
+  $("#batchName").value=file.name.replace(/\.(html?|txt)$/i,"")||"Free Test Series";
+  $("#description").value="Imported without login from "+file.name;
+  update();
+  freeTestStatus.textContent=imported.length+" unique direct link(s) imported · "+(found.length-imported.length)+" duplicate(s) skipped.";
+  if(imported.length)view("batch");
+ }catch(err){freeTestStatus.textContent="Import failed: "+err.message}
+};
+
+loadProviders();update();
+
+
+// Telegram channel publishing controls
+let tgJobId = "", tgPoll = null, tgChecked = false;
+const tgHeaders = () => ({ "Content-Type": "application/json", "Authorization": "Bearer " + $("#tgAdminToken").value.trim() });
+async function tgRequest(path, options = {}) {
+ const r = await fetch(path, { ...options, headers: { ...tgHeaders(), ...(options.headers || {}) } });
+ const d = await r.json().catch(() => ({}));
+ if (!r.ok) throw Error(d.detail || "Telegram API request failed (" + r.status + ")");
+ return d;
+}
+function tgSetConnected(ok, message) {
+ tgChecked = ok; $("#tgConnection").textContent = ok ? "CHANNEL READY" : "NOT READY";
+ $("#tgConnection").className = "pill " + (ok ? "success" : "warn");
+ $("#tgCheckResult").textContent = message;
+ $("#tgPublish").disabled = !ok || items.length === 0;
+}
+$("#tgChannel").oninput = () => tgSetConnected(false, "Channel changed. Check bot permissions again before publishing.");
+$("#tgCheck").onclick = async () => {
+ const channel = $("#tgChannel").value.trim(), token = $("#tgAdminToken").value.trim();
+ if (!token || !channel) { tgSetConnected(false, "Enter the Studio admin token and target channel."); return; }
+ $("#tgCheck").disabled = true; $("#tgCheckResult").textContent = "Checking bot identity and channel permissions…";
+ try {
+  const d = await tgRequest("/api/telegram/check", { method: "POST", body: JSON.stringify({ channel }) });
+  const ok = !!d.can_post;
+  tgSetConnected(ok, "Bot " + d.bot + " · Channel: " + d.channel + " · Permission: " + d.status + (ok ? " · Ready to publish." : " · Make the bot an admin with post permission."));
+ } catch (e) { tgSetConnected(false, e.message); }
+ finally { $("#tgCheck").disabled = false; }
+};
+function tgRenderJob(d) {
+ const pct = d.total ? Math.round((d.processed / d.total) * 100) : 0;
+ $("#tgProgressBar").style.width = pct + "%";
+ $("#tgProgressText").textContent = d.state.toUpperCase() + " · " + d.processed + "/" + d.total + " processed · " + d.sent + " sent · " + d.failed + " failed";
+ $("#tgPublishSummary").innerHTML = "<b>" + esc(d.channel) + "</b><br>Videos: " + d.video + " · PDFs: " + d.document + " · Link posts: " + d.link_posts + "<br>" + (d.errors || []).slice(0, 12).map(x => esc(x.name) + ": " + esc(x.error)).join("<br>");
+ const active = ["queued", "running", "paused", "cancelling"].includes(d.state);
+ $("#tgPause").disabled = !active || d.state === "paused"; $("#tgResume").disabled = !active || d.state !== "paused";
+ $("#tgCancel").disabled = !active; $("#tgPublish").disabled = active || !tgChecked || items.length === 0;
+ if (!active && tgPoll) { clearInterval(tgPoll); tgPoll = null; }
+}
+async function tgRefresh() {
+ if (!tgJobId) return;
+ try { tgRenderJob(await tgRequest("/api/telegram/jobs/" + encodeURIComponent(tgJobId))); }
+ catch (e) { $("#tgProgressText").textContent = "Status check failed: " + e.message; if (tgPoll) clearInterval(tgPoll); tgPoll = null; }
+}
+$("#tgPublish").onclick = async () => {
+ if (!tgChecked || !items.length) return;
+ if (!confirm("Publish " + items.length + " resources to " + $("#tgChannel").value.trim() + "? This will send real channel posts.")) return;
+ $("#tgPublish").disabled = true; $("#tgProgressText").textContent = "Creating publishing queue…";
+ try {
+  const d = await tgRequest("/api/telegram/publish", { method: "POST", body: JSON.stringify({ channel: $("#tgChannel").value.trim(), batch_name: $("#tgBatchCaption").value.trim() || $("#batchName").value.trim() || "Bookpdf Batch", items }) });
+  tgJobId = d.job_id; tgRenderJob(d); if (tgPoll) clearInterval(tgPoll); tgPoll = setInterval(tgRefresh, 2000); tgRefresh();
+ } catch (e) { $("#tgProgressText").textContent = "Could not start: " + e.message; $("#tgPublish").disabled = false; }
+};
+async function tgControl(action, body) {
+ try { const d = await tgRequest("/api/telegram/jobs/" + encodeURIComponent(tgJobId) + "/" + action, { method: "POST", body: JSON.stringify(body || {}) }); tgRenderJob(d); }
+ catch (e) { $("#tgProgressText").textContent = e.message; }
+}
+$("#tgPause").onclick = () => tgControl("pause", { paused: true });
+$("#tgResume").onclick = () => tgControl("pause", { paused: false });
+$("#tgCancel").onclick = () => { if (confirm("Cancel remaining items in this queue?")) tgControl("cancel"); };

@@ -1,0 +1,373 @@
+import base64
+import os
+import tempfile
+import unittest
+
+os.environ["STUDIO_ADMIN_TOKEN"] = "test-admin-secret"
+
+import studio_api
+from fastapi.testclient import TestClient
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import pad
+from unittest.mock import patch
+import studio_adapters
+import studio_provider_adapters
+
+
+class StudioApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        studio_api.STORE = __import__("pathlib").Path(self.temp.name) / "providers.json"
+        self.client = TestClient(studio_api.app)
+        self.auth = {"Authorization": "Bearer test-admin-secret"}
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_seed_registry_and_admin_crud(self):
+        initial = self.client.get("/api/providers")
+        self.assertEqual(initial.status_code, 200)
+        self.assertGreaterEqual(len(initial.json()["providers"]), 1)
+
+        payload = {
+            "name": "Quantum Academy",
+            "slug": "quantum-academy",
+            "adapter": "custom_rest",
+            "base_url": "https://api.example.in",
+            "login_path": "/login",
+            "batches_path": "/batches",
+            "contents_path": "/contents",
+            "auth_mode": "login_token",
+            "resource_types": ["video", "pdf"],
+            "notes": "Integration test"
+        }
+        denied = self.client.post("/api/providers", json=payload)
+        self.assertEqual(denied.status_code, 401)
+
+        created = self.client.post("/api/providers", json=payload, headers=self.auth)
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.json()["provider"]["status"], "configuration_only")
+
+        duplicate = self.client.post("/api/providers", json=payload, headers=self.auth)
+        self.assertEqual(duplicate.status_code, 409)
+
+        deleted = self.client.delete("/api/providers/quantum-academy", headers=self.auth)
+        self.assertEqual(deleted.status_code, 200)
+
+
+    def test_mgconcept_live_adapter_flow(self):
+        def encrypted(url):
+            iv = b"0123456789abcdef"
+            cipher = AES.new(b"638udh3829162018", AES.MODE_CBC, iv)
+            raw = base64.b64encode(cipher.encrypt(pad(url.encode(), AES.block_size))).decode()
+            return raw + ":" + base64.b64encode(iv).decode()
+
+        class FakeResponse:
+            status_code = 200
+            def __init__(self, payload):
+                self.payload = payload
+            def json(self):
+                return self.payload
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+            def post(self, url, **kwargs):
+                return FakeResponse({"data": {"userid": "u1", "token": "t1"}})
+            def get(self, url, params=None, **kwargs):
+                if url.endswith("/get/mycourse"):
+                    return FakeResponse({"data": [{"id": "b1", "course_name": "Demo batch"}]})
+                if url.endswith("/get/course_by_id"):
+                    return FakeResponse({"data": [{"course_name": "Demo batch"}]})
+                if url.endswith("/get/allsubjectfrmlivecourseclass"):
+                    return FakeResponse({"data": [{"subjectid": "s1", "subject_name": "Maths"}]})
+                if url.endswith("/get/alltopicfrmlivecourseclass"):
+                    return FakeResponse({"data": [{"topicid": "t1", "topic_name": "Algebra"}]})
+                if url.endswith("/get/livecourseclassbycoursesubtopconceptapiv3"):
+                    return FakeResponse({"data": [
+                        {"Title": "Lecture 1", "download_link": encrypted("https://cdn.example.in/lesson.m3u8"),
+                         "pdf_link": encrypted("https://cdn.example.in/notes.pdf")}
+                    ]})
+                raise AssertionError("Unexpected provider URL: " + url)
+
+        with patch.object(studio_adapters.cloudscraper, "create_scraper", FakeSession):
+            login = self.client.post("/api/adapters/mgconcept/login",
+                                     json={"email": "user@example.in", "password": "not-saved"})
+            self.assertEqual(login.status_code, 200)
+            session_id = login.json()["session_id"]
+            batch_list = self.client.post("/api/adapters/mgconcept/batches",
+                                          json={"session_id": session_id})
+            self.assertEqual(batch_list.json()["batches"][0]["id"], "b1")
+            result = self.client.post("/api/adapters/mgconcept/extract",
+                                      json={"session_id": session_id, "batch_id": "b1"})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual([x["type"] for x in result.json()["items"]], ["video", "pdf"])
+            self.assertEqual(result.json()["items"][0]["url"], "https://cdn.example.in/lesson.m3u8")
+            logout = self.client.post("/api/adapters/mgconcept/logout",
+                                      json={"session_id": session_id})
+            self.assertTrue(logout.json()["ok"])
+            expired = self.client.post("/api/adapters/mgconcept/batches",
+                                       json={"session_id": session_id})
+            self.assertEqual(expired.status_code, 400)
+
+    def test_vidyagram_authenticated_adapter_flow(self):
+        class FakeResponse:
+            status_code = 200
+            def __init__(self, payload):
+                self.payload = payload
+            def json(self):
+                return self.payload
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+            def post(self, url, **kwargs):
+                self.login_url = url
+                return FakeResponse({"data": {"access_token": "vg-test-jwt",
+                                              "user": {"_id": "user-1"}}})
+            def get(self, url, **kwargs):
+                if url.endswith("/api/courses/active"):
+                    return FakeResponse({"data": [
+                        {"_id": "6af60687ffad9f2e8208e5cb",
+                         "title": "CALCULATION KING – ULTRA CALCI BATCH 1.1"}
+                    ]})
+                if url.endswith("/api/course-folders/6af60687ffad9f2e8208e5cb"):
+                    return FakeResponse({"data": [
+                        {"title": "Lecture 1", "videoUrl": "https://cdn.example.in/lesson.m3u8",
+                         "pdfUrl": "https://cdn.example.in/notes.pdf"}
+                    ]})
+                raise AssertionError("Unexpected Vidyagram URL: " + url)
+
+        with patch.object(studio_provider_adapters.requests, "Session", FakeSession):
+            login = self.client.post("/api/adapters/vidyagram/login",
+                                     json={"username": "9876543210", "password": "test-password"})
+            self.assertEqual(login.status_code, 200)
+            session_id = login.json()["session_id"]
+            listed = self.client.post("/api/adapters/vidyagram/batches",
+                                      json={"session_id": session_id})
+            self.assertEqual(listed.status_code, 200)
+            self.assertEqual(listed.json()["batches"][0]["id"], "6af60687ffad9f2e8208e5cb")
+            extracted = self.client.post("/api/adapters/vidyagram/extract",
+                                          json={"session_id": session_id,
+                                                "batch_id": "6af60687ffad9f2e8208e5cb"})
+            self.assertEqual(extracted.status_code, 200)
+            self.assertEqual([x["type"] for x in extracted.json()["items"]], ["video", "pdf"])
+            self.assertEqual(extracted.json()["items"][0]["url"],
+                             "https://cdn.example.in/lesson.m3u8")
+            self.client.post("/api/adapters/vidyagram/logout", json={"session_id": session_id})
+
+
+    def test_universal_appx_host_login_batches_and_extraction(self):
+        from Crypto.Cipher import AES
+        from Crypto.Util.Padding import pad
+        import base64
+        iv = b"fedcba9876543210"
+        cipher = AES.new(b"638udh3829162018", AES.MODE_CBC, iv)
+        encrypted = base64.b64encode(cipher.encrypt(pad(b"https://cdn.example.in/lecture.m3u8", AES.block_size))).decode()
+        class FakeResponse:
+            status_code = 200
+            def __init__(self, payload): self.payload = payload
+            def json(self): return self.payload
+        class FakeSession:
+            def __init__(self): self.headers = {}
+            def post(self, url, **kwargs):
+                return FakeResponse({"data":{"userid":"u77","token":"appx-jwt"}})
+            def get(self, url, params=None, **kwargs):
+                if url.endswith("/get/mycoursev2"):
+                    return FakeResponse({"data":[{"id":"b77","course_name":"Demo batch"}]})
+                if url.endswith("/get/course_by_id"):
+                    return FakeResponse({"data":[{"course_name":"Demo batch"}]})
+                if url.endswith("/get/allsubjectfrmlivecourseclass"):
+                    return FakeResponse({"data":[{"subjectid":"s1","subject_name":"Maths"}]})
+                if url.endswith("/get/alltopicfrmlivecourseclass"):
+                    return FakeResponse({"data":[{"topicid":"t1","topic_name":"Algebra"}]})
+                if url.endswith("/get/allconceptfrmlivecourseclass"):
+                    return FakeResponse({"data":[{"conceptid":"c1"}]})
+                if url.endswith("/get/livecourseclassbycoursesubtopconceptapiv3"):
+                    return FakeResponse({"data":[{"Title":"Lecture","download_link":encrypted,"pdf_link":""}]})
+                raise AssertionError(url)
+        with patch.object(studio_provider_adapters.cloudscraper,"create_scraper",FakeSession):
+            login=self.client.post("/api/adapters/parmar-academy/login",json={"username":"9876543210","password":"secret"})
+            self.assertEqual(login.status_code,200)
+            sid=login.json()["session_id"]
+            batches=self.client.post("/api/adapters/parmar-academy/batches",json={"session_id":sid})
+            self.assertEqual(batches.json()["batches"][0]["id"],"b77")
+            result=self.client.post("/api/adapters/parmar-academy/extract",json={"session_id":sid,"batch_id":"b77"})
+            self.assertEqual(result.status_code,200)
+            self.assertEqual(result.json()["items"][0]["url"],"https://cdn.example.in/lecture.m3u8")
+            self.client.post("/api/adapters/parmar-academy/logout",json={"session_id":sid})
+
+    def test_appx_html_wrapped_json_and_folder_modes(self):
+        class HtmlResponse:
+            status_code = 200
+            text = '<html><body><pre>{"data":[{"id":"b-html","course_name":"Wrapped batch"}]}</pre></body></html>'
+            def json(self):
+                raise ValueError("not plain JSON")
+
+        parsed = studio_provider_adapters._json(HtmlResponse(), "Wrapped response")
+        self.assertEqual(parsed["data"][0]["id"], "b-html")
+
+        class FakeResponse:
+            status_code = 200
+            def __init__(self, payload): self.payload = payload
+            def json(self): return self.payload
+
+        class FakeSession:
+            def __init__(self): self.headers = {}; self.modes = []; self.content_params = []
+            def post(self, url, **kwargs):
+                return FakeResponse({"data": {"userid": "u88", "token": "token88"}})
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/mycoursev2"):
+                    self.modes.append(("batch", params.get("folder_wise_course")))
+                    return FakeResponse({"data": [{"id": "b88", "course_name": "Folder batch"}]})
+                if url.endswith("/get/course_by_id"):
+                    return FakeResponse({"data": [{"course_name": "Folder batch"}]})
+                if url.endswith("/get/allsubjectfrmlivecourseclass"):
+                    self.modes.append(("subject", params.get("folder_wise_course")))
+                    return FakeResponse({"data": [{"subjectid": "s8", "subject_name": "Maths"}]})
+                if url.endswith("/get/alltopicfrmlivecourseclass"):
+                    return FakeResponse({"data": [{"topicid": "t8", "topic_name": "Algebra"}]})
+                if url.endswith("/get/allconceptfrmlivecourseclass"):
+                    return FakeResponse({"data": [{"conceptid": "c8"}]})
+                if url.endswith("/get/livecourseclassbycoursesubtopconceptapiv3"):
+                    self.modes.append(("content", params.get("folder_wise_course")))
+                    self.content_params.append(dict(params))
+                    return FakeResponse({"data": [{"Title": "Lesson 8",
+                        "download_link": "https://cdn.example.in/lesson8.m3u8",
+                        "pdf_link": "https://cdn.example.in/lesson8.pdf"}]})
+                raise AssertionError(url)
+
+        fake = FakeSession()
+        with patch.object(studio_provider_adapters.cloudscraper, "create_scraper", lambda: fake):
+            session = studio_provider_adapters.login("appx-universal", username="9876543210",
+                password="test-password", provider_config={"base_url": "https://demo.classx.co.in"})
+            batch_rows = studio_provider_adapters.batches(session["session_id"])
+            result = studio_provider_adapters.extract(session["session_id"], batch_rows[0]["id"])
+            self.assertEqual(len(result["items"]), 2)
+            self.assertEqual({x["type"] for x in result["items"]}, {"video", "pdf"})
+            self.assertIn(("content", "0"), fake.modes)
+            self.assertIn(("content", "1"), fake.modes)
+            for request_params in fake.content_params:
+                self.assertEqual(request_params.get("courseid"), "b88")
+                self.assertEqual(request_params.get("subjectid"), "s8")
+                self.assertEqual(request_params.get("topicid"), "t8")
+                self.assertEqual(request_params.get("conceptid"), "c8")
+                self.assertEqual(request_params.get("start"), "-1")
+            studio_provider_adapters.logout(session["session_id"])
+
+    def test_appx_legacy_concept_fallback_and_field_aliases(self):
+        iv = b"fedcba9876543210"
+        cipher = AES.new(b"638udh3829162018", AES.MODE_CBC, iv)
+        encrypted = base64.urlsafe_b64encode(
+            cipher.encrypt(pad(b"https://cdn.example.in/legacy.m3u8", AES.block_size))
+        ).decode()
+
+        class FakeResponse:
+            status_code = 200
+            def __init__(self, payload): self.payload = payload
+            def json(self): return self.payload
+
+        class FakeSession:
+            def __init__(self): self.headers = {}; self.login_url = ""
+            def post(self, url, **kwargs):
+                self.login_url = url
+                return FakeResponse({"data": {"userid": "legacy-user", "token": "legacy-jwt"}})
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/mycoursev2") or url.endswith("/get/mycourse"):
+                    return FakeResponse({"data": [{"id": "legacy-b1", "course_name": "Legacy Batch"}]})
+                if url.endswith("/get/course_by_id"):
+                    return FakeResponse({"data": [{"course_name": "Legacy Batch"}]})
+                if url.endswith("/get/allsubjectfrmlivecourseclass"):
+                    return FakeResponse({"data": [{"subjectId": "legacy-s1", "subjectName": "Maths"}]})
+                if url.endswith("/get/alltopicfrmlivecourseclass"):
+                    return FakeResponse({"data": [{"topicId": "legacy-t1", "topicName": "Algebra"}]})
+                if url.endswith("/get/allconceptfrmlivecourseclass"):
+                    return FakeResponse({"status": False, "message": "endpoint not supported"})
+                if url.endswith("/get/livecourseclassbycoursesubtopconceptapiv3"):
+                    if params.get("conceptid") == "1":
+                        return FakeResponse({"data": [{
+                            "Title": "Legacy lesson",
+                            "downloadLink": encrypted,
+                            "pdfLink": "https://cdn.example.in/legacy-notes.pdf"
+                        }]})
+                    return FakeResponse({"data": []})
+                raise AssertionError("Unexpected AppX URL: " + url)
+
+        fake = FakeSession()
+        with patch.object(studio_provider_adapters.cloudscraper, "create_scraper", lambda: fake):
+            login = self.client.post("/api/adapters/appx-universal/login", json={
+                "username": "9876543210", "password": "test-password",
+                "base_url": "https://legacy.classx.co.in"
+            })
+            self.assertEqual(login.status_code, 200)
+            self.assertTrue(fake.login_url.endswith("/post/userLogin"))
+            sid = login.json()["session_id"]
+            batches = self.client.post("/api/adapters/appx-universal/batches",
+                                       json={"session_id": sid})
+            self.assertEqual(batches.status_code, 200)
+            self.assertEqual(batches.json()["batches"][0]["id"], "legacy-b1")
+            extracted = self.client.post("/api/adapters/appx-universal/extract", json={
+                "session_id": sid, "batch_id": "legacy-b1"
+            })
+            self.assertEqual(extracted.status_code, 200)
+            self.assertEqual({item["type"] for item in extracted.json()["items"]}, {"video", "pdf"})
+            self.assertIn("https://cdn.example.in/legacy.m3u8",
+                          [item["url"] for item in extracted.json()["items"]])
+            self.assertIn("concept lookup unavailable",
+                          " ".join(extracted.json()["warnings"]).lower())
+            studio_provider_adapters.logout(sid)
+
+    def test_appx_opaque_token_uses_explicit_user_id(self):
+        class FakeSession:
+            def __init__(self): self.headers = {}
+
+        with patch.object(studio_provider_adapters.cloudscraper, "create_scraper", FakeSession):
+            response = self.client.post("/api/adapters/appx-universal/login", json={
+                "token": "opaque-appx-token",
+                "user_id": "account-778",
+                "base_url": "https://demo.classx.co.in"
+            })
+            self.assertEqual(response.status_code, 200)
+            sid = response.json()["session_id"]
+            row = studio_provider_adapters._get(sid)
+            self.assertEqual(row.user_id, "account-778")
+            self.assertEqual(row.http.headers["User-ID"], "account-778")
+            studio_provider_adapters.logout(sid)
+
+    def test_appx_registry_does_not_override_penpencil_handler(self):
+        class FakeSession:
+            def __init__(self): self.headers = {}
+        with patch.object(studio_provider_adapters.requests, "Session", FakeSession):
+            session = studio_provider_adapters.login(
+                "physics-wallah", token="existing-pw-token",
+                provider_config={"adapter": "appx"})
+            row = studio_provider_adapters._get(session["session_id"])
+            self.assertEqual(row.kind, "penpencil")
+            self.assertEqual(row.token, "existing-pw-token")
+            studio_provider_adapters.logout(session["session_id"])
+
+    def test_telegram_publish_api_requires_admin(self):
+        response = self.client.post("/api/telegram/check", json={"channel": "@demo"})
+        self.assertEqual(response.status_code, 401)
+
+    def test_telegram_publish_api_requires_server_bot_token(self):
+        with patch.dict(os.environ, {"BOT_TOKEN": ""}):
+            response = self.client.post("/api/telegram/check", json={"channel": "@demo"}, headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("BOT_TOKEN", response.json()["detail"])
+
+    def test_mgconcept_decode_endpoint(self):
+        key = b"638udh3829162018"
+        iv = b"0123456789abcdef"
+        cipher = AES.new(key, AES.MODE_CBC, iv)
+        ciphertext = cipher.encrypt(pad(b"https://cdn.example.in/video.m3u8", AES.block_size))
+        payload = base64.b64encode(ciphertext).decode() + ":" + base64.b64encode(iv).decode()
+        response = self.client.post("/api/decode/mgconcept", json={"payload": payload})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["decoded"], "https://cdn.example.in/video.m3u8")
+
+
+if __name__ == "__main__":
+    unittest.main()

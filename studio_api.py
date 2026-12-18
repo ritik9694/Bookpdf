@@ -1,0 +1,314 @@
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import secrets
+import tempfile
+from pathlib import Path
+from typing import Any, Optional
+
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import unpad
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, field_validator
+import studio_adapters
+import studio_provider_adapters
+import telegram_publisher
+
+ROOT = Path(__file__).resolve().parent
+STUDIO_DIR = ROOT / "studio"
+STORE = Path(os.environ.get("PROVIDER_STORE", str(ROOT / "data" / "providers.json")))
+ADMIN_TOKEN = os.environ.get("STUDIO_ADMIN_TOKEN", "").strip()
+MG_KEY = b"638udh3829162018"
+
+app = FastAPI(title="Bookpdf Studio API", docs_url=None, redoc_url=None)
+app.mount("/studio", StaticFiles(directory=str(STUDIO_DIR), html=True), name="studio")
+
+
+class MGLoginIn(BaseModel):
+    email: str = Field(min_length=3, max_length=160)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class MGSessionIn(BaseModel):
+    session_id: str = Field(min_length=32, max_length=64, pattern=r"^[a-f0-9]+$")
+
+
+class MGExtractIn(MGSessionIn):
+    batch_id: str = Field(min_length=1, max_length=100)
+
+
+class TelegramChannelIn(BaseModel):
+    channel: str = Field(min_length=2, max_length=128)
+
+
+class TelegramPublishIn(TelegramChannelIn):
+    batch_name: str = Field(default="Bookpdf Batch", max_length=160)
+    items: list[dict[str, Any]] = Field(min_length=1, max_length=2000)
+
+
+class ProviderIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    adapter: str = Field(pattern=r"^(appx|classplus|classx|custom_rest|manual|moodle|kgs|selectionway|videocrypt)$")
+    base_url: str = Field(default="", max_length=300)
+    login_path: str = Field(default="", max_length=200)
+    batches_path: str = Field(default="", max_length=200)
+    contents_path: str = Field(default="", max_length=200)
+    auth_mode: str = Field(default="none", pattern=r"^(none|bearer|header|login_token)$")
+    resource_types: list[str] = Field(default_factory=lambda: ["video", "pdf"])
+    notes: str = Field(default="", max_length=500)
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if value and not re.match(r"^https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$", value):
+            raise ValueError("Base URL must be an HTTPS origin, without a path.")
+        return value
+
+    @field_validator("resource_types")
+    @classmethod
+    def validate_resource_types(cls, value: list[str]) -> list[str]:
+        allowed = {"video", "pdf", "other"}
+        if not value or any(v not in allowed for v in value):
+            raise ValueError("Choose video, pdf and/or other resource types.")
+        return list(dict.fromkeys(value))
+
+
+def _read() -> list[dict[str, Any]]:
+    if not STORE.exists():
+        seed = STUDIO_DIR / "providers.json"
+        if not seed.exists():
+            return []
+        try:
+            data = json.loads(seed.read_text("utf-8"))
+            return data if isinstance(data, list) else []
+        except (OSError, json.JSONDecodeError):
+            raise HTTPException(500, "Seed provider registry could not be read.")
+    try:
+        data = json.loads(STORE.read_text("utf-8"))
+        return data if isinstance(data, list) else []
+    except (OSError, json.JSONDecodeError):
+        raise HTTPException(500, "Provider registry could not be read.")
+
+
+def _write(rows: list[dict[str, Any]]) -> None:
+    STORE.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="providers-", suffix=".json", dir=str(STORE.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(rows, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, STORE)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _admin(authorization: Optional[str]) -> None:
+    if not ADMIN_TOKEN:
+        raise HTTPException(503, "Studio admin is disabled. Set STUDIO_ADMIN_TOKEN on the server.")
+    supplied = (authorization or "").removeprefix("Bearer ").strip()
+    if not supplied or not secrets.compare_digest(supplied, ADMIN_TOKEN):
+        raise HTTPException(401, "Admin authorization required.")
+
+
+@app.get("/")
+def home():
+    return RedirectResponse("/studio/")
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "service": "bookpdf-studio", "admin_configured": bool(ADMIN_TOKEN)}
+
+
+@app.get("/api/providers")
+def list_providers():
+    return {"providers": _read()}
+
+
+@app.post("/api/providers", status_code=201)
+def add_provider(payload: ProviderIn, authorization: Optional[str] = Header(default=None)):
+    _admin(authorization)
+    rows = _read()
+    if any(p.get("slug") == payload.slug for p in rows):
+        raise HTTPException(409, "An institute with this slug already exists.")
+    row = payload.model_dump()
+    row.update({"status": "configuration_only", "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()})
+    rows.append(row)
+    _write(rows)
+    return {"provider": row, "message": "Institute saved. A provider-specific adapter is still required before extraction can run."}
+
+
+@app.delete("/api/providers/{slug}")
+def remove_provider(slug: str, authorization: Optional[str] = Header(default=None)):
+    _admin(authorization)
+    rows = _read()
+    updated = [p for p in rows if p.get("slug") != slug]
+    if len(updated) == len(rows):
+        raise HTTPException(404, "Institute not found.")
+    _write(updated)
+    return {"ok": True, "deleted": slug}
+
+
+@app.post("/api/adapters/mgconcept/login")
+def mgconcept_login(payload: MGLoginIn):
+    try:
+        return studio_adapters.login(payload.email, payload.password)
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:240])
+
+
+@app.post("/api/adapters/mgconcept/batches")
+def mgconcept_batches(payload: MGSessionIn):
+    try:
+        return {"batches": studio_adapters.batches(payload.session_id)}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:240])
+
+
+@app.post("/api/adapters/mgconcept/extract")
+def mgconcept_extract(payload: MGExtractIn):
+    try:
+        return studio_adapters.extract(payload.session_id, payload.batch_id)
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:240])
+
+
+@app.post("/api/adapters/mgconcept/logout")
+def mgconcept_logout(payload: MGSessionIn):
+    return {"ok": studio_adapters.logout(payload.session_id)}
+
+
+@app.post("/api/telegram/check")
+def telegram_check(payload: TelegramChannelIn, authorization: Optional[str] = Header(default=None)):
+    _admin(authorization)
+    try:
+        return telegram_publisher.check_channel(payload.channel)
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/telegram/publish")
+def telegram_publish(payload: TelegramPublishIn, authorization: Optional[str] = Header(default=None)):
+    _admin(authorization)
+    try:
+        return telegram_publisher.start_job(payload.channel, payload.batch_name, payload.items)
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.get("/api/telegram/jobs/{job_id}")
+def telegram_job_status(job_id: str, authorization: Optional[str] = Header(default=None)):
+    _admin(authorization)
+    try:
+        return telegram_publisher.job_status(job_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.post("/api/telegram/jobs/{job_id}/pause")
+def telegram_job_pause(job_id: str, payload: dict[str, bool], authorization: Optional[str] = Header(default=None)):
+    _admin(authorization)
+    try:
+        return telegram_publisher.pause_job(job_id, bool(payload.get("paused", True)))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.post("/api/telegram/jobs/{job_id}/cancel")
+def telegram_job_cancel(job_id: str, authorization: Optional[str] = Header(default=None)):
+    _admin(authorization)
+    try:
+        return telegram_publisher.cancel_job(job_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+
+
+class ProviderLoginIn(BaseModel):
+    username: str = Field(default="", max_length=180)
+    password: str = Field(default="", max_length=256)
+    token: str = Field(default="", max_length=4096)
+    base_url: str = Field(default="", max_length=300)
+    user_id: str = Field(default="", max_length=120)
+
+
+class ProviderSessionIn(BaseModel):
+    session_id: str = Field(min_length=32, max_length=64, pattern=r"^[a-f0-9]+$")
+
+
+class ProviderExtractIn(ProviderSessionIn):
+    batch_id: str = Field(min_length=1, max_length=120)
+
+
+@app.post("/api/adapters/{slug}/login")
+def provider_login(slug: str, payload: ProviderLoginIn):
+    if slug == "mgconcept":
+        raise HTTPException(400, "Use the MGConcept login panel.")
+    try:
+        config = next((row for row in _read() if row.get("slug") == slug), None)
+        if (((slug == "appx-universal") or ((config or {}).get("adapter") == "appx") or slug in ("moodle", "graphy", "trainercentral", "utkarsh")) and payload.base_url): config = {**(config or {}), "base_url": payload.base_url}
+        return studio_provider_adapters.login(slug, payload.username, payload.password, payload.token, config, payload.user_id)
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/adapters/{slug}/batches")
+def provider_batches(slug: str, payload: ProviderSessionIn):
+    try:
+        row = studio_provider_adapters._get(payload.session_id)
+        if row.slug != slug:
+            raise ValueError("Session does not belong to this provider.")
+        return {"batches": studio_provider_adapters.batches(payload.session_id)}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/adapters/{slug}/extract")
+def provider_extract(slug: str, payload: ProviderExtractIn):
+    try:
+        row = studio_provider_adapters._get(payload.session_id)
+        if row.slug != slug:
+            raise ValueError("Session does not belong to this provider.")
+        return studio_provider_adapters.extract(payload.session_id, payload.batch_id)
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/adapters/{slug}/logout")
+def provider_logout(slug: str, payload: ProviderSessionIn):
+    try:
+        row = studio_provider_adapters._get(payload.session_id)
+        if row.slug != slug:
+            raise ValueError("Session does not belong to this provider.")
+        return {"ok": studio_provider_adapters.logout(payload.session_id)}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/decode/mgconcept")
+def decode_mgconcept(payload: dict[str, str]):
+    value = (payload.get("payload") or "").strip()
+    try:
+        encrypted, encoded_iv = value.rsplit(":", 1)
+        ciphertext = base64.b64decode(encrypted, validate=True)
+        iv = base64.b64decode(encoded_iv, validate=True)
+        if len(iv) != AES.block_size or not ciphertext or len(ciphertext) % AES.block_size:
+            raise ValueError("Invalid ciphertext or IV.")
+        cipher = AES.new(MG_KEY, AES.MODE_CBC, iv)
+        decoded = unpad(cipher.decrypt(ciphertext), AES.block_size).decode("utf-8")
+        return {"decoded": decoded}
+    except Exception:
+        raise HTTPException(400, "Payload invalid hai ya MGConcept format se match nahi karta.")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("studio_api:app", host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), reload=False)
