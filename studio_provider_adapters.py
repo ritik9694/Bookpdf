@@ -6,6 +6,8 @@ downloads course media; it returns resource URLs for the Studio manifest.
 from __future__ import annotations
 
 import base64
+import json
+import os
 import time
 import uuid
 from dataclasses import dataclass
@@ -247,12 +249,15 @@ def login(slug: str, username: str = "", password: str = "", token: str = "") ->
         return _store(ProviderSession(slug, "exampur", http, token=str(auth)))
     if slug == "chandra":
         if not username.strip() or not password:
-            raise ValueError("Username and password are required.")
+            raise ValueError("Mobile number and password are required.")
+        app_auth = os.environ.get("CHANDRA_APP_AUTH", "").strip()
+        if not app_auth:
+            raise ValueError("Set CHANDRA_APP_AUTH on the server before using Chandra.")
         http = requests.Session()
-        body = {"username": username.strip(), "password": password}
-        headers = {"Auth": "chandra-app", "Content-Type": "application/json"}
+        body = {"mobile": username.strip(), "password": password, "android_id": "studio-client"}
+        headers = {"Auth": app_auth, "Content-Type": "application/json"}
         data = _json(http.post("http://api.chandrainstitute.com/api/v2/api.php/user/login",
-                               json=body, headers=headers, timeout=25), "Chandra login").get("response") or {}
+                               data=json.dumps(body), headers=headers, timeout=25), "Chandra login").get("response") or {}
         uid, auth = data.get("u_id"), data.get("auth_token")
         if not uid or not auth:
             raise ValueError("Chandra login did not return a session.")
@@ -296,11 +301,13 @@ def batches(session_id: str) -> List[Dict[str, str]]:
         return [{"id": str(x.get("_id", "")), "name": str(x.get("title") or "Untitled batch")}
                 for x in data if isinstance(x, dict) and x.get("_id")]
     if row.kind == "chandra":
-        headers = {"Auth": row.token, "u_id": row.user_id}
-        data = _json(row.http.get("http://api.chandrainstitute.com/api/v2/api.php/get/all/course",
-                                  headers=headers, timeout=25), "Batch list").get("response") or []
-        return [{"id": str(x.get("course_id") or x.get("id") or ""), "name": str(x.get("course_name") or x.get("name") or "Untitled batch")}
-                for x in data if isinstance(x, dict) and (x.get("course_id") or x.get("id"))]
+        headers = {"Auth": os.environ.get("CHANDRA_APP_AUTH", "").strip(), "token": row.token}
+        body = {"user_id": row.user_id, "course_type": "videos", "payment_type": "paid"}
+        data = _json(row.http.post("http://api.chandrainstitute.com/api/v2/api.php/get/all/course",
+                                   data=json.dumps(body), headers=headers, timeout=25),
+                     "Batch list").get("response") or []
+        return [{"id": str(x.get("cp_id") or ""), "name": str(x.get("title") or "Untitled batch")}
+                for x in data if isinstance(x, dict) and x.get("cp_id")]
     return []
 
 
@@ -396,21 +403,26 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                                               timeout=25), "Chapter material")
                 _walk_urls(material, items, str(subject.get("title") or "Lesson"))
     elif row.kind == "chandra":
-        auth = {"Auth": "chandra-app", "token": row.token}
-        subjects = _json(row.http.get(f"http://api.chandrainstitute.com/pdo/api/api.php/get/list/subjects/videos/all/{batch_id}",
-                                      headers=auth, timeout=25), "Subject list").get("response") or []
+        auth = {"Auth": os.environ.get("CHANDRA_APP_AUTH", "").strip(), "token": row.token}
+        subjects = _json(row.http.get(
+            "http://api.chandrainstitute.com/pdo/api/api.php/get/list/subjects/videos/all/" + batch_id,
+            headers=auth, timeout=25), "Subject list").get("response") or []
         for sub in subjects:
             sid = str(sub.get("subject_id") or "")
             if not sid:
                 continue
-            body = {"course_id": batch_id, "subject_id": sid}
-            chapters = _json(row.http.post("http://api.chandrainstitute.com/api/v2/api.php/get/class/all/chapters/list",
-                                           json=body, headers=auth, timeout=25), "Chapter list").get("response") or []
-            for ch in chapters:
-                vid = str(ch.get("video_id") or ch.get("youtube_id") or "")
-                if vid:
-                    _item(items, ch.get("title") or ch.get("name"), "https://youtu.be/" + vid, "video",
-                          subject=sub.get("subject_name", ""))
+            body = {"course_id": batch_id, "subject_id": sid, "u_id": row.user_id}
+            chapters = _json(row.http.post(
+                "http://api.chandrainstitute.com/api/v2/api.php/get/class/all/chapters/list",
+                data=json.dumps(body), headers=auth, timeout=25), "Chapter list").get("response") or []
+            for chapter in chapters:
+                try:
+                    video_id = base64.b64decode(str(chapter.get("youtubeId") or "")).decode("utf-8")
+                except Exception:
+                    video_id = ""
+                if video_id:
+                    _item(items, chapter.get("chapter_name"), "https://youtu.be/" + video_id,
+                          "video", subject=sub.get("subject_name", ""))
     return {"batch": {"id": batch_id, "name": title}, "items": items, "warnings": warnings}
 
 
