@@ -54,7 +54,7 @@ class TelegramPublishIn(TelegramChannelIn):
 class ProviderIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z0-9][a-z0-9-]*$")
-    adapter: str = Field(pattern=r"^(appx|classplus|classx|custom_rest|manual|moodle|kgs)$")
+    adapter: str = Field(pattern=r"^(appx|classplus|classx|custom_rest|manual|moodle|kgs|selectionway)$")
     base_url: str = Field(default="", max_length=300)
     login_path: str = Field(default="", max_length=200)
     batches_path: str = Field(default="", max_length=200)
