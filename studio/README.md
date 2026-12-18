@@ -1,18 +1,51 @@
-# txtExtractor Studio (Bookpdf)
+# Bookpdf · txtExtractor Studio
 
-Browser-side Studio interface added in a separate folder. Existing Pyrogram startup and Telegram command handlers remain untouched.
+## Start the combined app
 
-## Run locally
-From repository root run: python -m http.server 8080
-Open http://localhost:8080/studio/
+Set the environment variables below, then run:
 
-## Working browser modules
-- Batch manifest editor: parse URL/TXT lines, classify video/PDF/other, search/filter/remove.
-- Import JSON and export structured JSON / TXT.
-- MGConcept AES-CBC payload decoder.
-- Provider inventory reflecting existing Bookpdf handlers.
+```bash
+python run_services.py
+```
 
-## Integration status
-This is a frontend layer, not yet a complete web replacement for Telegram. Existing provider handlers are interactive Pyrogram conversations and are not reusable HTTP services yet. Telegram Bot and Provider panels show this rather than reporting fake successful operations.
+The Studio opens at `/studio/`; the existing Pyrogram bot starts alongside it.
 
-Next backend phase must introduce an authenticated API service and refactor provider workflows into reusable service functions while keeping current Telegram commands intact. Never expose BOT_TOKEN, API_HASH, provider passwords, or session files to the browser; keep secrets server-side as environment variables.
+Required secrets (never commit them):
+- `BOT_TOKEN`
+- `API_ID`
+- `API_HASH`
+- `AUTH_USERS`
+- `STUDIO_ADMIN_TOKEN` (long random value; required for Add/Remove Institute)
+
+Optional persistence:
+- `PROVIDER_STORE=/data/providers.json`
+
+Mount a persistent volume at `/data` and set `PROVIDER_STORE=/data/providers.json` on Railway/Render. Without a persistent volume, newly added provider entries may be lost when the service is rebuilt or its filesystem is reset.
+
+## Provider Adapters / Add Institute
+
+The registry supports AppX, Classplus, ClassX, Custom REST and Manual configurations. The API validates and stores non-secret metadata only. It deliberately does not store passwords, bearer tokens, API keys or Telegram session files.
+
+Saving an institute creates a registry entry with `configuration_only` status. To make extraction work, implement and register its provider-specific adapter for login, batch listing, subjects/topics and video/PDF URL extraction. Existing Pyrogram handlers remain unchanged and working; the Studio does not pretend that a registry entry is already an extractor.
+
+Admin requests use `Authorization: Bearer <STUDIO_ADMIN_TOKEN>`. The browser asks for this token when adding/removing an institute and does not persist it.
+
+## Routes
+
+- `GET /api/health`
+- `GET /api/providers`
+- `POST /api/providers` (admin)
+- `DELETE /api/providers/{slug}` (admin)
+- `POST /api/decode/mgconcept`
+
+## Local development
+
+```bash
+pip install -r requirements.txt
+export BOT_TOKEN=...
+export API_ID=...
+export API_HASH=...
+export AUTH_USERS=...
+export STUDIO_ADMIN_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+python run_services.py
+```
