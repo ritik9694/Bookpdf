@@ -329,6 +329,10 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
         result = studio_extended_adapters.login(slug, username, password, token, provider_config or {}, user_id)
         return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
                                       result.get("token", ""), extra=result.get("extra", {})))
+    if slug in ("videocrypt", "studylab"):
+        result = studio_extended_adapters.videocrypt_login(slug, token, user_id)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
     if slug == "selectionway":
         result = studio_extended_adapters.selectionway_login(username, password, token, user_id)
         return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
@@ -491,6 +495,8 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
 
 def batches(session_id: str) -> List[Dict[str, str]]:
     row = _get(session_id)
+    if row.kind == "videocrypt":
+        return studio_extended_adapters.videocrypt_batches(row)
     if row.kind == "selectionway":
         return studio_extended_adapters.selectionway_batches(row)
     if row.kind in ("extended_moodle", "extended_kgs"):
@@ -576,6 +582,8 @@ def batches(session_id: str) -> List[Dict[str, str]]:
 
 def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
     row = _get(session_id)
+    if row.kind == "videocrypt":
+        return studio_extended_adapters.videocrypt_extract(row, batch_id)
     if row.kind == "selectionway":
         return studio_extended_adapters.selectionway_extract(row, batch_id)
     if row.kind in ("extended_moodle", "extended_kgs"):
