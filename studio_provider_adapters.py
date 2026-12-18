@@ -238,7 +238,7 @@ def _appx_universal_login(slug, username, password, token, provider_config):
     return _store(ProviderSession(slug,"appx_universal",http,uid,auth,extra={"base":base,"conceptid":"1"}))
 
 def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    if slug == "appx-universal":
+    if slug == "appx-universal" or (provider_config or {}).get("adapter") == "appx":
         return _appx_universal_login(slug, username, password, token, provider_config)
     if slug == "vidyagram":
         http = requests.Session()
@@ -393,7 +393,6 @@ def batches(session_id: str) -> List[Dict[str, str]]:
     if row.kind == "vidyagram":
         return _vidyagram_catalog(row)
     if row.kind == "appx_universal":
-    if row.kind == "appx_universal":
         base=row.extra["base"]; payload=None
         for path in ("/get/mycoursev2","/get/mycourse"):
             try: payload=_json(row.http.get(base+path,params={"userid":row.user_id},timeout=25),"AppX batch list"); break
@@ -478,7 +477,6 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         _vidyagram_walk(row, payload, items, {batch_id} if batch_id != "VG-EBOOKS-PACK" else set())
         if not items:
             warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
-    if row.kind == "appx_universal":
     if row.kind == "appx_universal":
         base=row.extra["base"]
         try:
