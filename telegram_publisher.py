@@ -98,9 +98,10 @@ def _run(job_id: str, chat_id: str, batch_name: str, items: list[dict[str, Any]]
             result_type = _publish_one(chat_id, batch_name, item)
             with _lock:
                 job["sent"] += 1
-                job[result_type] += 1
                 if result_type == "link":
                     job["link_posts"] += 1
+                else:
+                    job[result_type] += 1
         except Exception as exc:
             with _lock:
                 job["failed"] += 1
