@@ -84,15 +84,15 @@ function webProviderFields(){
  const appx=slug==="appx-universal"||slug==="parmar-academy";
  $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
  $("#webBaseUrl").placeholder=slug==="moodle"?"https://your-moodle-domain.com":slug==="graphy"?"https://your-graphy-portal.com":slug==="trainercentral"?"https://your-trainercentral-portal.com":slug==="utkarsh"?"https://e-utkarsh.com":"https://institute-api-origin.com";
- $("#webBaseWrap").hidden=!(appx||slug==="moodle");
- $("#webUserIdWrap").hidden=!(appx||slug==="selectionway"||slug==="videocrypt"||slug==="graphy"||slug==="trainercentral");
+ $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
+ $("#webUserIdWrap").hidden=!(appx||slug==="selectionway"||slug==="videocrypt");
  $("#appxTokenFileWrap").hidden=!appx;
  if(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh") $("#webBaseUrl").value=p?.base_url||"";
  const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
  $("#webTokenWrap").hidden=!(tokenOnly||appx||slug==="selectionway"||slug==="videocrypt"||slug==="graphy"||slug==="trainercentral");
  $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
  $("#webPasswordWrap").hidden=tokenOnly||noAuth;
- $("#webToken").placeholder=appx?"Optional AppX access token":slug==="selectionway"?"Optional existing SelectionWay JWT":slug==="videocrypt"?"Your VideoCrypt/Study LAB JWT":"Existing bearer/access token";
+ $("#webToken").placeholder=appx?"Optional AppX access token":slug==="selectionway"?"Optional existing SelectionWay JWT":slug==="videocrypt"?"Your VideoCrypt/Study LAB JWT":slug==="graphy"?"Optional cookie/JWT or MID|API key":slug==="trainercentral"?"Optional session cookie/JWT":"Existing bearer/access token";
  $("#webUsername").placeholder=slug==="vidyagram"?"Vidyagram registered mobile number or email":"Registered email or mobile";
 }
 async function webRequest(path,body){
