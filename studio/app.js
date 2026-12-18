@@ -113,7 +113,7 @@ $("#webLogin").onclick=async()=>{
  const needsToken=webTokenOnly.has(slug)||mode==="bearer"||mode==="header";
  const needsCredentials=!needsToken&&mode!=="none";
  const appxLogin=slug==="appx-universal"||slug==="parmar-academy";
- if(needsCredentials&&slug!=="selectionway"&&slug!=="videocrypt"&&((!username&&!(appxLogin&&token))||(!password&&!(appxLogin&&(token||username.includes("*")))))){webStatus("Enter ID*Password or an AppX access token.");return}
+ if(needsCredentials&&slug!=="selectionway"&&slug!=="videocrypt"&&slug!=="videocrypt"&&((!username&&!(appxLogin&&token))||(!password&&!(appxLogin&&(token||username.includes("*")))))){webStatus("Enter ID*Password or an AppX access token.");return}
  if(needsToken&&!token){webStatus("Paste the provider access token.");return}
  $("#webLogin").disabled=true;webStatus("Connecting securely…");
  try{
