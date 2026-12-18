@@ -75,7 +75,7 @@ const webTokenOnly=new Set(["physics-wallah","khan-gs","classplus"]);
 function webStatus(s){$("#webSessionStatus").textContent=s}
 function renderWebProviderOptions(){
  const select=$("#webProvider"),known=new Set([...select.options].map(o=>o.value));
- providers.filter(p=>p.adapter==="custom_rest"&&!known.has(p.slug)).forEach(p=>{
+ providers.filter(p=>(p.adapter==="custom_rest"||p.adapter==="vidyagram")&&!known.has(p.slug)).forEach(p=>{
   const opt=document.createElement("option");opt.value=p.slug;opt.textContent=p.name+" · Custom REST";select.appendChild(opt);
  });
 }
@@ -85,7 +85,7 @@ function webProviderFields(){
  $("#webTokenWrap").hidden=!tokenOnly;
  $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
  $("#webPasswordWrap").hidden=tokenOnly||noAuth;
- $("#webToken").placeholder=slug==="classplus"?"Classplus x-access-token": "Existing bearer/access token";
+ $("#webToken").placeholder=slug==="classplus"?"Classplus x-access-token": "Existing bearer/access token";\n $("#webUsername").placeholder=slug==="vidyagram"?"Vidyagram registered mobile number or email":"Registered email or mobile";
 }
 async function webRequest(path,body){
  const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
