@@ -486,10 +486,9 @@ def batches(session_id: str) -> List[Dict[str, str]]:
         return _vidyagram_catalog(row)
     if row.kind == "appx_universal":
         base = row.extra["base"]
-        rows_by_id = {}
+        rows_by_id: Dict[str, Dict[str, Any]] = {}
         errors = []
-        # AppX variants expose different catalog shapes. Prefer mycoursev2 and
-        # probe both folder modes; older hosts fall back to mycourse.
+        # Probe both catalog endpoints and both folder modes; merge by course ID.
         for path in ("/get/mycoursev2", "/get/mycourse"):
             for folder_mode in ("0", "1", ""):
                 params = {"userid": row.user_id}
@@ -501,22 +500,21 @@ def batches(session_id: str) -> List[Dict[str, str]]:
                     for item in _find_array(payload):
                         if not isinstance(item, dict):
                             continue
-                        ident = str(item.get("id") or item.get("courseid") or item.get("course_id") or "")
+                        ident = str(item.get("id") or item.get("courseid") or
+                                    item.get("course_id") or item.get("courseId") or "")
                         if ident:
                             rows_by_id.setdefault(ident, item)
-                    if rows_by_id:
-                        break
                 except Exception as exc:
                     errors.append(str(exc)[:100])
-            if rows_by_id:
-                break
         if not rows_by_id:
             detail = errors[-1] if errors else "empty catalog"
             raise ValueError("AppX host returned no batches from mycoursev2/mycourse: " + detail)
-        return [{"id": ident,
-                 "name": str(item.get("course_name") or item.get("courseName") or
-                             item.get("batch_name") or item.get("name") or "Untitled batch")}
-                for ident, item in rows_by_id.items()]
+        return [
+            {"id": ident,
+             "name": str(item.get("course_name") or item.get("courseName") or
+                         item.get("batch_name") or item.get("batchName") or item.get("name") or "Untitled batch")}
+            for ident, item in rows_by_id.items()
+        ]
     if row.kind in ("classx", "appx", "samyak"):
         base = row.extra["base"]
         path = "get/mycourseweb" if row.kind == "samyak" else "get/mycourse"
