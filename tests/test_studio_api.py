@@ -11,6 +11,7 @@ from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad
 from unittest.mock import patch
 import studio_adapters
+import studio_provider_adapters
 
 
 class StudioApiTests(unittest.TestCase):
