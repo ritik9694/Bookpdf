@@ -16,6 +16,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 import studio_adapters
+import studio_provider_adapters
 import telegram_publisher
 
 ROOT = Path(__file__).resolve().parent
@@ -229,6 +230,63 @@ def telegram_job_cancel(job_id: str, authorization: Optional[str] = Header(defau
         return telegram_publisher.cancel_job(job_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc))
+
+
+class ProviderLoginIn(BaseModel):
+    username: str = Field(default="", max_length=180)
+    password: str = Field(default="", max_length=256)
+    token: str = Field(default="", max_length=4096)
+
+
+class ProviderSessionIn(BaseModel):
+    session_id: str = Field(min_length=32, max_length=64, pattern=r"^[a-f0-9]+$")
+
+
+class ProviderExtractIn(ProviderSessionIn):
+    batch_id: str = Field(min_length=1, max_length=120)
+
+
+@app.post("/api/adapters/{slug}/login")
+def provider_login(slug: str, payload: ProviderLoginIn):
+    if slug == "mgconcept":
+        raise HTTPException(400, "Use the MGConcept login panel.")
+    try:
+        return studio_provider_adapters.login(slug, payload.username, payload.password, payload.token)
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/adapters/{slug}/batches")
+def provider_batches(slug: str, payload: ProviderSessionIn):
+    try:
+        row = studio_provider_adapters._get(payload.session_id)
+        if row.slug != slug:
+            raise ValueError("Session does not belong to this provider.")
+        return {"batches": studio_provider_adapters.batches(payload.session_id)}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/adapters/{slug}/extract")
+def provider_extract(slug: str, payload: ProviderExtractIn):
+    try:
+        row = studio_provider_adapters._get(payload.session_id)
+        if row.slug != slug:
+            raise ValueError("Session does not belong to this provider.")
+        return studio_provider_adapters.extract(payload.session_id, payload.batch_id)
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/adapters/{slug}/logout")
+def provider_logout(slug: str, payload: ProviderSessionIn):
+    try:
+        row = studio_provider_adapters._get(payload.session_id)
+        if row.slug != slug:
+            raise ValueError("Session does not belong to this provider.")
+        return {"ok": studio_provider_adapters.logout(payload.session_id)}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
 
 
 @app.post("/api/decode/mgconcept")
