@@ -82,11 +82,12 @@ function renderWebProviderOptions(){
 function webProviderFields(){
  const slug=$("#webProvider").value, p=providers.find(x=>x.slug===slug), mode=p?.auth_mode||"login_token";
  $("#webBaseWrap").hidden=slug!=="appx-universal";
+ $("#appxTokenFileWrap").hidden=slug!=="appx-universal";
  const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
- $("#webTokenWrap").hidden=!tokenOnly;
+ $("#webTokenWrap").hidden=!(tokenOnly||appx);
  $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
  $("#webPasswordWrap").hidden=tokenOnly||noAuth;
- $("#webToken").placeholder=slug==="classplus"?"Classplus x-access-token": "Existing bearer/access token";
+ $("#webToken").placeholder=appx?"Optional AppX bearer token":"Existing bearer/access token";
  $("#webUsername").placeholder=slug==="vidyagram"?"Vidyagram registered mobile number or email":"Registered email or mobile";
 }
 async function webRequest(path,body){
@@ -106,7 +107,7 @@ $("#webLogin").onclick=async()=>{
  const cfg=providers.find(x=>x.slug===slug), mode=cfg?.auth_mode||"login_token";
  const needsToken=webTokenOnly.has(slug)||mode==="bearer"||mode==="header";
  const needsCredentials=!needsToken&&mode!=="none";
- if(needsCredentials&&(!username||!password)){webStatus("Enter your account login details.");return}
+ if(needsCredentials&&(!username||!password)&&!(slug==="appx-universal"&&token)){webStatus("Enter ID*Password or an AppX access token.");return}
  if(needsToken&&!token){webStatus("Paste the provider access token.");return}
  $("#webLogin").disabled=true;webStatus("Connecting securely…");
  try{
@@ -141,6 +142,20 @@ $("#webLogout").onclick=async()=>{
  webSessionId="";$("#webBatch").innerHTML='<option value="">Sign in first</option>';$("#webBatch").disabled=true;
  $("#webLogout").disabled=true;$("#webExtract").disabled=true;$("#webProvider").disabled=false;
  webStatus("Signed out. Temporary server session cleared.");
+};
+
+
+const appxTokenFile=$("#appxTokenFile");
+if(appxTokenFile) appxTokenFile.onchange=async e=>{
+ const file=e.target.files?.[0]; if(!file)return;
+ const host=$("#webBaseUrl").value.trim();
+ if(!host){webStatus("Enter the AppX institute API host first.");e.target.value="";return}
+ let tokens=[];
+ try{const raw=await file.text();if(file.name.toLowerCase().endsWith(".json")){const d=JSON.parse(raw);tokens=(Array.isArray(d)?d:(d.tokens||d.items||[])).map(x=>typeof x==="string"?x:(x.token||x.auth||"")).filter(Boolean)}else tokens=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)}
+ catch(err){webStatus("Token file error: "+err.message);e.target.value="";return}
+ let valid=0,failed=0;webStatus("Checking "+tokens.length+" token(s) against this host…");
+ for(const candidate of tokens){try{const s=await webRequest("/api/adapters/appx-universal/login",{token:candidate,base_url:host});const b=await webRequest("/api/adapters/appx-universal/batches",{session_id:s.session_id});if((b.batches||[]).length)valid++;else failed++;await webRequest("/api/adapters/appx-universal/logout",{session_id:s.session_id})}catch(err){failed++}}
+ webStatus("Multi-token check complete · "+valid+" valid with batches · "+failed+" failed/empty. Tokens were not saved.");e.target.value="";
 };
 
 loadProviders();update();
