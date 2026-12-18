@@ -208,7 +208,38 @@ def _vidyagram_catalog(row: ProviderSession) -> List[Dict[str, Any]]:
             for x in rows if _vidyagram_id(x)]
 
 
+def _appx_universal_login(slug, username, password, token, provider_config):
+    base = str((provider_config or {}).get("base_url") or "").strip().rstrip("/")
+    parsed = urlparse(base)
+    if not base.startswith("https://") or not parsed.hostname or parsed.path not in ("", "/") or parsed.query:
+        raise ValueError("Enter an HTTPS institute API origin without a path.")
+    http = cloudscraper.create_scraper()
+    headers = {"Client-Service":"Appx","Auth-Key":"appxapi","User-ID":"-2","Authorization":"","User_app_category":"","Language":"en","Content-Type":"application/x-www-form-urlencoded","User-Agent":"okhttp/4.9.1","Accept-Encoding":"gzip, deflate"}
+    auth = token.strip().removeprefix("Bearer ").strip(); uid = "-2"
+    if not auth:
+        identity, secret = username.strip(), password
+        if "*" in identity and not secret: identity, secret = identity.split("*", 1)
+        if not identity or not secret: raise ValueError("Enter ID*Password or an access token.")
+        last = None
+        for path in ("/post/userLogin", "/post/login"):
+            try:
+                data = _json(http.post(base+path, data={"email":identity,"password":secret}, headers=headers, timeout=(8,25)), "AppX login").get("data") or {}
+                uid = str(data.get("userid") or data.get("user_id") or ""); auth = str(data.get("token") or data.get("auth_token") or "")
+                if uid and auth: break
+                last = ValueError("Login response did not contain userid and token.")
+            except Exception as exc: last = exc
+        if not uid or not auth: raise ValueError(str(last or "AppX login failed.")[:200])
+    else:
+        try:
+            part=auth.split(".")[1]; part += "="*(-len(part)%4); claims=json.loads(base64.urlsafe_b64decode(part.encode()).decode())
+            uid=str(claims.get("userid") or claims.get("user_id") or claims.get("userId") or "-2")
+        except Exception: uid="-2"
+    http.headers.update({"Client-Service":"Appx","Auth-Key":"appxapi","User-ID":uid,"Authorization":auth,"User-Agent":"okhttp/4.9.1"})
+    return _store(ProviderSession(slug,"appx_universal",http,uid,auth,extra={"base":base,"conceptid":"1"}))
+
 def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    if slug == "appx-universal":
+        return _appx_universal_login(slug, username, password, token, provider_config)
     if slug == "vidyagram":
         http = requests.Session()
         http.headers.update({"Origin": "https://www.vidyagram.online",
@@ -361,6 +392,15 @@ def batches(session_id: str) -> List[Dict[str, str]]:
     row = _get(session_id)
     if row.kind == "vidyagram":
         return _vidyagram_catalog(row)
+    if row.kind == "appx_universal":
+    if row.kind == "appx_universal":
+        base=row.extra["base"]; payload=None
+        for path in ("/get/mycoursev2","/get/mycourse"):
+            try: payload=_json(row.http.get(base+path,params={"userid":row.user_id},timeout=25),"AppX batch list"); break
+            except Exception: continue
+        rows=_find_array(payload or {})
+        if not rows: raise ValueError("AppX host returned no batches from mycoursev2/mycourse.")
+        return [{"id":str(x.get("id") or x.get("courseid") or ""),"name":str(x.get("course_name") or x.get("courseName") or x.get("name") or "Untitled batch")} for x in rows if isinstance(x,dict) and (x.get("id") or x.get("courseid"))]
     if row.kind in ("classx", "appx", "samyak"):
         base = row.extra["base"]
         path = "get/mycourseweb" if row.kind == "samyak" else "get/mycourse"
@@ -438,6 +478,29 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         _vidyagram_walk(row, payload, items, {batch_id} if batch_id != "VG-EBOOKS-PACK" else set())
         if not items:
             warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
+    if row.kind == "appx_universal":
+    if row.kind == "appx_universal":
+        base=row.extra["base"]
+        try:
+            detail=_json(row.http.get(base+"/get/course_by_id",params={"id":batch_id},timeout=25),"Batch detail").get("data") or []
+            if isinstance(detail,list) and detail: title=str(detail[0].get("course_name") or detail[0].get("name") or title)
+        except Exception: pass
+        subjects=_find_array(_json(row.http.get(base+"/get/allsubjectfrmlivecourseclass",params={"courseid":batch_id},timeout=25),"Subject list"))
+        for sub in subjects:
+            sid=str(sub.get("subjectid") or sub.get("subject_id") or sub.get("id") or "")
+            if not sid: continue
+            topics=_find_array(_json(row.http.get(base+"/get/alltopicfrmlivecourseclass",params={"courseid":batch_id,"subjectid":sid},timeout=25),"Topic list"))
+            for topic in topics:
+                tid=str(topic.get("topicid") or topic.get("topic_id") or topic.get("id") or "")
+                if not tid: continue
+                params={"courseid":batch_id,"subjectid":sid,"topicid":tid,"start":"-1","conceptid":row.extra["conceptid"]}
+                content=_find_array(_json(row.http.get(base+"/get/livecourseclassbycoursesubtopconceptapiv3",params=params,timeout=30),"Topic content"))
+                for resource in content:
+                    name=resource.get("Title") or resource.get("title") or "Untitled"
+                    _item(items,name,_decrypt_appx(resource.get("download_link") or resource.get("embed_url") or resource.get("video_url")),"video",subject=sub.get("subject_name") or sub.get("name",""),topic=topic.get("topic_name") or topic.get("name",""))
+                    _item(items,name,_decrypt_appx(resource.get("pdf_link") or resource.get("file_url")),"pdf",subject=sub.get("subject_name") or sub.get("name",""),topic=topic.get("topic_name") or topic.get("name",""))
+                    if len(items)>=MAX_ITEMS: warnings.append("Stopped at the 12,000-resource safety limit."); return {"batch":{"id":batch_id,"name":title},"items":items,"warnings":warnings}
+        if not items: warnings.append("No direct media URLs found. Folder-wise/app-only payloads may need an institute-specific mapping.")
     if row.kind in ("classx", "appx", "samyak"):
         base = row.extra["base"]
         detail = _json(row.http.get(base + "/get/course_by_id", params={"id": batch_id}, timeout=25),
