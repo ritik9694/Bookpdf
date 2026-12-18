@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
-import requests
+import cloudscraper
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
 
@@ -66,7 +66,7 @@ def _session(session_id: str) -> MGSession:
 def login(email: str, password: str) -> Dict[str, Any]:
     if not email.strip() or not password:
         raise ValueError("Email/phone and password are required.")
-    http = requests.Session()
+    http = cloudscraper.create_scraper()
     headers = {
         "Auth-Key": "appxapi", "User-Id": "-2", "Authorization": "",
         "User_app_category": "", "Language": "en",
