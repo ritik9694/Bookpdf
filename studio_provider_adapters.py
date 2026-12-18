@@ -221,7 +221,7 @@ def _appx_universal_login(slug, username, password, token, provider_config):
         if "*" in identity and not secret: identity, secret = identity.split("*", 1)
         if not identity or not secret: raise ValueError("Enter ID*Password or an access token.")
         last = None
-        for path in ("/post/userLogin", "/post/login"):
+        for path in ("/post/login", "/post/userLogin"):
             try:
                 data = _json(http.post(base+path, data={"email":identity,"password":secret}, headers=headers, timeout=(8,25)), "AppX login").get("data") or {}
                 uid = str(data.get("userid") or data.get("user_id") or ""); auth = str(data.get("token") or data.get("auth_token") or "")
@@ -234,7 +234,7 @@ def _appx_universal_login(slug, username, password, token, provider_config):
             part=auth.split(".")[1]; part += "="*(-len(part)%4); claims=json.loads(base64.urlsafe_b64decode(part.encode()).decode())
             uid=str(claims.get("userid") or claims.get("user_id") or claims.get("userId") or "-2")
         except Exception: uid="-2"
-    http.headers.update({"Client-Service":"Appx","Auth-Key":"appxapi","User-ID":uid,"Authorization":auth,"User-Agent":"okhttp/4.9.1"})
+    http.headers.update({"Client-Service":"Appx","Auth-Key":"appxapi","User-ID":uid,"Authorization":auth,"User_app_category":"","Language":"en","User-Agent":"okhttp/4.9.1"})
     return _store(ProviderSession(slug,"appx_universal",http,uid,auth,extra={"base":base,"conceptid":"1"}))
 
 def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -394,7 +394,7 @@ def batches(session_id: str) -> List[Dict[str, str]]:
         return _vidyagram_catalog(row)
     if row.kind == "appx_universal":
         base=row.extra["base"]; payload=None
-        for path in ("/get/mycoursev2","/get/mycourse"):
+        for path in ("/get/mycourse","/get/mycoursev2"):
             try: payload=_json(row.http.get(base+path,params={"userid":row.user_id},timeout=25),"AppX batch list"); break
             except Exception: continue
         rows=_find_array(payload or {})
