@@ -12,8 +12,8 @@
       "video",
       "pdf"
     ],
-    "status": "existing_telegram",
-    "notes": "Existing plugins/mgconcept.py handler; web extraction not yet exposed."
+    "status": "web_api_ready",
+    "notes": "Live Studio adapter: login, batch listing and video/PDF URL manifest extraction."
   },
   {
     "name": "TeachX / Rojgar with Ankit",
