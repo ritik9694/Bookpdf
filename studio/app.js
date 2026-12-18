@@ -82,7 +82,6 @@ function renderWebProviderOptions(){
 function webProviderFields(){
  const slug=$("#webProvider").value, p=providers.find(x=>x.slug===slug), mode=p?.auth_mode||"login_token";
  const appx=slug==="appx-universal"||slug==="parmar-academy";
- const noAuth=mode==="none";
  $("#webBaseWrap").hidden=!(appx||slug==="moodle");
  $("#webBaseUrl").placeholder=slug==="moodle"?"https://your-moodle-domain.com":"https://institute-api-origin.com";
  $("#webBaseWrap").hidden=!(appx||slug==="moodle");
