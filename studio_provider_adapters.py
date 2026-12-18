@@ -149,7 +149,96 @@ def logout(session_id: str) -> bool:
     return _SESSIONS.pop(session_id, None) is not None
 
 
+def _vidyagram_rows(payload: Any) -> List[Dict[str, Any]]:
+    rows = _find_array(payload)
+    return [x for x in rows if isinstance(x, dict)]
+
+
+def _vidyagram_name(item: Dict[str, Any]) -> str:
+    return str(item.get("name") or item.get("title") or item.get("courseName") or
+               item.get("course_name") or item.get("batchName") or "Vidyagram resource")
+
+
+def _vidyagram_id(item: Dict[str, Any]) -> str:
+    return str(item.get("_id") or item.get("id") or item.get("courseId") or
+               item.get("course_id") or item.get("batchId") or item.get("folderId") or "")
+
+
+def _vidyagram_walk(row: ProviderSession, value: Any, items: list, visited: set,
+                     subject: str = "", topic: str = "") -> None:
+    if len(items) >= MAX_ITEMS:
+        return
+    if isinstance(value, list):
+        for child in value:
+            _vidyagram_walk(row, child, items, visited, subject, topic)
+        return
+    if not isinstance(value, dict):
+        return
+    here_subject = str(value.get("subjectName") or value.get("subject_name") or subject)
+    here_topic = str(value.get("topicName") or value.get("topic_name") or value.get("title") or topic)
+    before = len(items)
+    _walk_urls(value, items, _vidyagram_name(value))
+    for item in items[before:]:
+        if here_subject:
+            item.setdefault("subject", here_subject)
+        if here_topic:
+            item.setdefault("topic", here_topic)
+    # Folder IDs are resolved only through the documented course-folders endpoint.
+    folder_id = str(value.get("folderId") or value.get("folder_id") or
+                    (value.get("id") if str(value.get("type") or "").lower() in ("folder", "directory") else "") or "")
+    if folder_id and folder_id not in visited and len(visited) < 500:
+        visited.add(folder_id)
+        base = "https://backend.vidyagramar.com"
+        payload = _json(row.http.get(base + "/api/course-folders/" + folder_id, timeout=30),
+                        "Vidyagram folder")
+        _vidyagram_walk(row, payload, items, visited, here_subject, here_topic)
+    for key, child in value.items():
+        if isinstance(child, (dict, list)):
+            _vidyagram_walk(row, child, items, visited,
+                            here_subject or (key if "subject" in key.lower() else subject),
+                            here_topic or (key if "topic" in key.lower() else topic))
+
+
+def _vidyagram_catalog(row: ProviderSession) -> List[Dict[str, Any]]:
+    base = "https://backend.vidyagramar.com"
+    payload = _json(row.http.get(base + "/api/courses/active", timeout=30), "Vidyagram batch list")
+    rows = _vidyagram_rows(payload)
+    # Include the e-book pack as a first-class selectable item.
+    rows.append({"id": "VG-EBOOKS-PACK", "name": "Vidyagram Free E-Books & Current Affairs PDFs"})
+    row.extra["catalog"] = rows
+    return [{"id": _vidyagram_id(x), "name": _vidyagram_name(x)}
+            for x in rows if _vidyagram_id(x)]
+
+
 def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    if slug == "vidyagram":
+        http = requests.Session()
+        http.headers.update({"Origin": "https://www.vidyagram.online",
+                             "Referer": "https://www.vidyagram.online/",
+                             "Content-Type": "application/json",
+                             "Accept": "application/json, text/plain, */*",
+                             "User-Agent": "Mozilla/5.0"})
+        auth = token.strip().removeprefix("Bearer ").strip()
+        user_id = ""
+        if auth:
+            http.headers["Authorization"] = "Bearer " + auth
+        else:
+            if not username.strip() or not password:
+                raise ValueError("Vidyagram mobile/email and password, or a valid access token, are required.")
+            mobile_login = username.strip().isdigit()
+            endpoint = "/api/users/mobile-login" if mobile_login else "/api/users/login"
+            identity = username.strip()
+            body = ({"mobile": identity, "phone": identity, "password": password}
+                    if mobile_login else {"email": identity, "username": identity, "password": password})
+            data = _json(http.post("https://backend.vidyagramar.com" + endpoint,
+                                   json=body, timeout=25), "Vidyagram login")
+            auth = _find_token(data)
+            if not auth:
+                raise ValueError("Vidyagram login response did not contain an access token.")
+            http.headers["Authorization"] = "Bearer " + auth
+            user_id = str(data.get("user", {}).get("_id") or data.get("user", {}).get("id") or "")
+        row = ProviderSession(slug, "vidyagram", http, user_id, auth, extra={"catalog": []})
+        return _store(row)
     if slug in CLASSX or slug in RWA or slug == "samyak-ias":
         if slug in RWA:
             base = RWA[slug]
@@ -269,6 +358,8 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
 
 def batches(session_id: str) -> List[Dict[str, str]]:
     row = _get(session_id)
+    if row.kind == "vidyagram":
+        return _vidyagram_catalog(row)
     if row.kind in ("classx", "appx", "samyak"):
         base = row.extra["base"]
         path = "get/mycourseweb" if row.kind == "samyak" else "get/mycourse"
@@ -323,6 +414,21 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
     warnings: List[str] = []
     title = "Batch " + batch_id
 
+    if row.kind == "vidyagram":
+        base = "https://backend.vidyagramar.com"
+        if batch_id == "VG-EBOOKS-PACK":
+            payload = _json(row.http.get(base + "/api/ebooks/all", timeout=35), "Vidyagram e-books")
+            title = "Vidyagram Free E-Books & Current Affairs PDFs"
+        else:
+            catalog = row.extra.get("catalog") or _vidyagram_catalog(row)
+            selected = next((x for x in catalog if _vidyagram_id(x) == batch_id), None)
+            if not selected:
+                raise ValueError("Batch is not present in the authenticated Vidyagram active catalog. Refresh batches and try again.")
+            title = _vidyagram_name(selected)
+            payload = selected
+        _vidyagram_walk(row, payload, items, set())
+        if not items:
+            warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
     if row.kind in ("classx", "appx", "samyak"):
         base = row.extra["base"]
         detail = _json(row.http.get(base + "/get/course_by_id", params={"id": batch_id}, timeout=25),
