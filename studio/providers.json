@@ -252,8 +252,8 @@
       "video",
       "pdf"
     ],
-    "status": "configuration_only",
-    "notes": "Chandra chapter/video extraction adapter added; set CHANDRA_APP_AUTH on the server before use."
+    "status": "web_api_ready",
+    "notes": "Existing dedicated Chandra login, paid-video course listing and Base64 YouTube ID extraction. Requires server-side CHANDRA_APP_AUTH; live account verification pending."
   },
   {
     "name": "The Last Exam",
