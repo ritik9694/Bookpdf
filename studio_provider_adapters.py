@@ -273,8 +273,7 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
     # (including PenPencil, TeachX/RWA and ClassX mappings).
     generic_appx = (slug == "appx-universal" or
                     ((provider_config or {}).get("adapter") == "appx" and
-                     slug not in PENPENCIL and slug not in RWA and slug not in CLASSX and
-                     slug not in {"parmar-academy"}))
+                     slug not in PENPENCIL and slug not in RWA and slug not in CLASSX))
     if generic_appx:
         return _appx_universal_login(slug, username, password, token, provider_config)
     if slug == "vidyagram":
