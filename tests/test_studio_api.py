@@ -109,6 +109,52 @@ class StudioApiTests(unittest.TestCase):
                                        json={"session_id": session_id})
             self.assertEqual(expired.status_code, 400)
 
+    def test_vidyagram_authenticated_adapter_flow(self):
+        class FakeResponse:
+            status_code = 200
+            def __init__(self, payload):
+                self.payload = payload
+            def json(self):
+                return self.payload
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+            def post(self, url, **kwargs):
+                self.login_url = url
+                return FakeResponse({"data": {"access_token": "vg-test-jwt",
+                                              "user": {"_id": "user-1"}}})
+            def get(self, url, **kwargs):
+                if url.endswith("/api/courses/active"):
+                    return FakeResponse({"data": [
+                        {"_id": "6af60687ffad9f2e8208e5cb",
+                         "title": "CALCULATION KING – ULTRA CALCI BATCH 1.1"}
+                    ]})
+                if url.endswith("/api/course-folders/6af60687ffad9f2e8208e5cb"):
+                    return FakeResponse({"data": [
+                        {"title": "Lecture 1", "videoUrl": "https://cdn.example.in/lesson.m3u8",
+                         "pdfUrl": "https://cdn.example.in/notes.pdf"}
+                    ]})
+                raise AssertionError("Unexpected Vidyagram URL: " + url)
+
+        with patch.object(studio_provider_adapters.requests, "Session", FakeSession):
+            login = self.client.post("/api/adapters/vidyagram/login",
+                                     json={"username": "9876543210", "password": "test-password"})
+            self.assertEqual(login.status_code, 200)
+            session_id = login.json()["session_id"]
+            listed = self.client.post("/api/adapters/vidyagram/batches",
+                                      json={"session_id": session_id})
+            self.assertEqual(listed.status_code, 200)
+            self.assertEqual(listed.json()["batches"][0]["id"], "6af60687ffad9f2e8208e5cb")
+            extracted = self.client.post("/api/adapters/vidyagram/extract",
+                                          json={"session_id": session_id,
+                                                "batch_id": "6af60687ffad9f2e8208e5cb"})
+            self.assertEqual(extracted.status_code, 200)
+            self.assertEqual([x["type"] for x in extracted.json()["items"]], ["video", "pdf"])
+            self.assertEqual(extracted.json()["items"][0]["url"],
+                             "https://cdn.example.in/lesson.m3u8")
+            self.client.post("/api/adapters/vidyagram/logout", json={"session_id": session_id})
+
     def test_telegram_publish_api_requires_admin(self):
         response = self.client.post("/api/telegram/check", json={"channel": "@demo"})
         self.assertEqual(response.status_code, 401)
