@@ -156,6 +156,45 @@ class StudioApiTests(unittest.TestCase):
                              "https://cdn.example.in/lesson.m3u8")
             self.client.post("/api/adapters/vidyagram/logout", json={"session_id": session_id})
 
+
+    def test_universal_appx_host_login_batches_and_extraction(self):
+        from Crypto.Cipher import AES
+        from Crypto.Util.Padding import pad
+        import base64
+        iv = b"fedcba9876543210"
+        cipher = AES.new(b"638udh3829162018", AES.MODE_CBC, iv)
+        encrypted = base64.b64encode(cipher.encrypt(pad(b"https://cdn.example.in/lecture.m3u8", AES.block_size))).decode()
+        class FakeResponse:
+            status_code = 200
+            def __init__(self, payload): self.payload = payload
+            def json(self): return self.payload
+        class FakeSession:
+            def __init__(self): self.headers = {}
+            def post(self, url, **kwargs):
+                return FakeResponse({"data":{"userid":"u77","token":"appx-jwt"}})
+            def get(self, url, params=None, **kwargs):
+                if url.endswith("/get/mycoursev2"):
+                    return FakeResponse({"data":[{"id":"b77","course_name":"Demo batch"}]})
+                if url.endswith("/get/course_by_id"):
+                    return FakeResponse({"data":[{"course_name":"Demo batch"}]})
+                if url.endswith("/get/allsubjectfrmlivecourseclass"):
+                    return FakeResponse({"data":[{"subjectid":"s1","subject_name":"Maths"}]})
+                if url.endswith("/get/alltopicfrmlivecourseclass"):
+                    return FakeResponse({"data":[{"topicid":"t1","topic_name":"Algebra"}]})
+                if url.endswith("/get/livecourseclassbycoursesubtopconceptapiv3"):
+                    return FakeResponse({"data":[{"Title":"Lecture","download_link":encrypted,"pdf_link":""}]})
+                raise AssertionError(url)
+        with patch.object(studio_provider_adapters.cloudscraper,"create_scraper",FakeSession):
+            login=self.client.post("/api/adapters/appx-universal/login",json={"username":"9876543210","password":"secret","base_url":"https://parmaracademyapi.classx.co.in"})
+            self.assertEqual(login.status_code,200)
+            sid=login.json()["session_id"]
+            batches=self.client.post("/api/adapters/appx-universal/batches",json={"session_id":sid})
+            self.assertEqual(batches.json()["batches"][0]["id"],"b77")
+            result=self.client.post("/api/adapters/appx-universal/extract",json={"session_id":sid,"batch_id":"b77"})
+            self.assertEqual(result.status_code,200)
+            self.assertEqual(result.json()["items"][0]["url"],"https://cdn.example.in/lecture.m3u8")
+            self.client.post("/api/adapters/appx-universal/logout",json={"session_id":sid})
+
     def test_telegram_publish_api_requires_admin(self):
         response = self.client.post("/api/telegram/check", json={"channel": "@demo"})
         self.assertEqual(response.status_code, 401)
