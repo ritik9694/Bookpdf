@@ -491,13 +491,44 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
             for topic in topics:
                 tid=str(topic.get("topicid") or topic.get("topic_id") or topic.get("id") or "")
                 if not tid: continue
-                params={"courseid":batch_id,"subjectid":sid,"topicid":tid,"start":"-1","conceptid":row.extra["conceptid"]}
-                content=_find_array(_json(row.http.get(base+"/get/livecourseclassbycoursesubtopconceptapiv3",params=params,timeout=30),"Topic content"))
-                for resource in content:
-                    name=resource.get("Title") or resource.get("title") or "Untitled"
-                    _item(items,name,_decrypt_appx(resource.get("download_link") or resource.get("embed_url") or resource.get("video_url")),"video",subject=sub.get("subject_name") or sub.get("name",""),topic=topic.get("topic_name") or topic.get("name",""))
-                    _item(items,name,_decrypt_appx(resource.get("pdf_link") or resource.get("file_url")),"pdf",subject=sub.get("subject_name") or sub.get("name",""),topic=topic.get("topic_name") or topic.get("name",""))
-                    if len(items)>=MAX_ITEMS: warnings.append("Stopped at the 12,000-resource safety limit."); return {"batch":{"id":batch_id,"name":title},"items":items,"warnings":warnings}
+                # AppX courses are concept-scoped. Fetch the topic's actual concept
+                # IDs instead of assuming every topic uses conceptid=1.
+                try:
+                    concept_payload=_json(row.http.get(
+                        base+"/get/allconceptfrmlivecourseclass",
+                        params={"courseid":batch_id,"subjectid":sid,"topicid":tid,"start":"-1"},
+                        timeout=25
+                    ),"Concept list")
+                    concepts=_find_array(concept_payload)
+                except Exception as exc:
+                    warnings.append("Skipped topic {} ({}): concept list failed: {}".format(
+                        tid, str(topic.get("topic_name") or topic.get("name") or "topic")[:60], str(exc)[:120]))
+                    continue
+                concept_ids=[]
+                for concept in concepts:
+                    if isinstance(concept,dict):
+                        cid=str(concept.get("conceptid") or concept.get("concept_id") or concept.get("id") or "")
+                        if cid and cid not in concept_ids:
+                            concept_ids.append(cid)
+                if not concept_ids:
+                    warnings.append("Skipped topic {}: provider returned no concept IDs.".format(tid))
+                    continue
+                for cid in concept_ids:
+                    params={"courseid":batch_id,"subjectid":sid,"topicid":tid,"start":"-1","conceptid":cid}
+                    try:
+                        content=_find_array(_json(row.http.get(
+                            base+"/get/livecourseclassbycoursesubtopconceptapiv3",
+                            params=params,timeout=30
+                        ),"Topic content"))
+                    except Exception as exc:
+                        warnings.append("Skipped concept {} in topic {}: {}".format(cid,tid,str(exc)[:120]))
+                        continue
+                    for resource in content:
+                        if not isinstance(resource,dict): continue
+                        name=resource.get("Title") or resource.get("title") or "Untitled"
+                        _item(items,name,_decrypt_appx(resource.get("download_link") or resource.get("embed_url") or resource.get("video_url")),"video",subject=sub.get("subject_name") or sub.get("name",""),topic=topic.get("topic_name") or topic.get("name",""))
+                        _item(items,name,_decrypt_appx(resource.get("pdf_link") or resource.get("file_url")),"pdf",subject=sub.get("subject_name") or sub.get("name",""),topic=topic.get("topic_name") or topic.get("name",""))
+                        if len(items)>=MAX_ITEMS: warnings.append("Stopped at the 12,000-resource safety limit."); return {"batch":{"id":batch_id,"name":title},"items":items,"warnings":warnings}
         if not items: warnings.append("No direct media URLs found. Folder-wise/app-only payloads may need an institute-specific mapping.")
     if row.kind in ("classx", "appx", "samyak"):
         base = row.extra["base"]
