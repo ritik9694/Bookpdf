@@ -33,7 +33,7 @@ These adapters return video/PDF/link manifests; they do not download course medi
 
 **Verification note:** CI validates Python compilation, JavaScript syntax, registry structure and API tests. Each provider still needs a real account smoke test because provider APIs, account permissions, and response formats can change. PW/Khan and Classplus require a current access token in the Studio form. Chandra requires `CHANDRA_APP_AUTH` on the server.
 
-The original hosted Studio's additional platform templates still needing dedicated adapters include VideoCrypt, Study LAB, SelectionWay, Graphy, TrainerCentral and Moodle. Vidyagram is now separately registered using the endpoint map shown in the hosted Studio: `/api/users/login`, `/api/users/mobile-login`, `/api/courses/active`, `/api/course-folders/{id}` and `/api/ebooks/all`. The Vidyagram adapter is covered by a mocked API test, but a real account smoke test is still required to confirm the upstream request body and signed media response schema.
+The hosted reference bundle also contains VideoCrypt, Study LAB, SelectionWay, Graphy, TrainerCentral and Utkarsh profiles. These are registered as configuration-only and intentionally hidden from the web login selector until their provider-specific auth and nested content resolvers are implemented and tested. KGS and Moodle now have dedicated adapters described below. Vidyagram is now separately registered using the endpoint map shown in the hosted Studio: `/api/users/login`, `/api/users/mobile-login`, `/api/courses/active`, `/api/course-folders/{id}` and `/api/ebooks/all`. The Vidyagram adapter is covered by a mocked API test, but a real account smoke test is still required to confirm the upstream request body and signed media response schema.
 
 ## Admin and security
 
@@ -73,3 +73,10 @@ The AppX workbench supports either `ID*Password` in one field, separate ID + pas
 The adapter tries both `/post/userLogin` and `/post/login`, merges batch catalogs from `/get/mycoursev2` and `/get/mycourse` across folder modes, then traverses subjects, topics and concepts. Older hosts without the concepts endpoint fall back to the legacy concept IDs (1; Mission uses 4; the generic host probes 1 and 4). Folder modes 0, 1 and default are probed and deduplicated. Resource fields support the common AppX video/PDF aliases, and URL decoding accepts fixed-IV and IV-prefixed AES-CBC payloads, including URL-safe Base64. Host-specific API differences still require a live smoke test; a successful mock test is not proof that every institute host is compatible.
 
 Select **Universal AppX / TeachX / ClassX**, enter the institute HTTPS API origin, then sign in with ID/password or a bearer token. The adapter uses AppX headers, tries `/post/userLogin` and `/post/login`, lists batches from `/get/mycoursev2` or `/get/mycourse`, traverses subjects/topics, and applies the AppX AES-128-CBC URL decoder. Host-specific folder-wise payloads may still require a custom mapping. The upstream directory's claimed institute counts are not independently verified here; live compatibility must be smoke-tested per institute.
+
+
+### KGS and Moodle dedicated adapters
+
+- **KGS** uses the public CMS catalog endpoint and course/video detail resolvers. The catalog and manifest paths are covered by mocked API tests; a real catalog response and signed-media smoke test is still needed.
+- **Moodle** accepts a Moodle HTTPS portal URL plus either username/password (exchanged at `/login/token.php` using the `moodle_mobile_app` service) or an existing Web Service token. It lists enrolled courses through `core_enrol_get_users_courses`, traverses sections/modules with `core_course_get_contents`, and appends the token to Moodle `pluginfile.php` URLs.
+- The provider workbench selector only exposes profiles marked `web_api_ready`; configuration-only templates remain visible in the provider registry but cannot be mistaken for completed adapters.
