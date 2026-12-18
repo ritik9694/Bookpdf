@@ -1,0 +1,47 @@
+name: Studio validation
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [studio-ui]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Compile Python modules
+        run: python -m py_compile studio_api.py run_services.py config.py main.py
+      - name: Validate provider registry
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          providers = json.loads(Path("studio/providers.json").read_text(encoding="utf-8"))
+          assert isinstance(providers, list) and providers
+          slugs = [p["slug"] for p in providers]
+          assert len(slugs) == len(set(slugs)), "duplicate provider slug"
+          assert all(p.get("name") and p.get("adapter") for p in providers)
+          print(f"Validated {len(providers)} provider records")
+          PY
+      - name: Check Studio JavaScript syntax
+        run: node --check studio/app.js
+      - name: Check HTML and API route declarations
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          html = Path("studio/index.html").read_text(encoding="utf-8")
+          api = Path("studio_api.py").read_text(encoding="utf-8")
+          for element in ('id="providerForm"', 'id="addProvider"', 'id="providerList"'):
+              assert element in html, f"missing UI element: {element}"
+          for route in ('@app.get("/api/providers")', '@app.post("/api/providers")', '@app.delete("/api/providers/{slug}")'):
+              assert route in api, f"missing API route: {route}"
+          print("Studio UI/API wiring checks passed")
+          PY
