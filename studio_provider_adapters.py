@@ -9,7 +9,7 @@ import base64
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 import requests
@@ -66,7 +66,7 @@ class ProviderSession:
     user_id: str = ""
     token: str = ""
     expires_at: float = 0.0
-    extra: Dict[str, Any] | None = None
+    extra: Optional[Dict[str, Any]] = None
 
 
 _SESSIONS: Dict[str, ProviderSession] = {}
