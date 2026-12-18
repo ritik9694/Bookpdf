@@ -566,7 +566,25 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         for sub in subjects:
             sid=str(sub.get("subjectid") or sub.get("subject_id") or sub.get("id") or "")
             if not sid: continue
-            topics=_find_array(_json(row.http.get(base+"/get/alltopicfrmlivecourseclass",params={"courseid":batch_id,"subjectid":sid},timeout=25),"Topic list"))
+            topics_by_id = {}
+            topic_errors = []
+            for folder_mode in ("0", "1", ""):
+                topic_params = {"courseid": batch_id, "subjectid": sid}
+                if folder_mode:
+                    topic_params["folder_wise_course"] = folder_mode
+                try:
+                    payload = _json(row.http.get(base + "/get/alltopicfrmlivecourseclass",
+                                                 params=topic_params, timeout=25), "Topic list")
+                    for topic in _find_array(payload):
+                        if isinstance(topic, dict):
+                            ident = str(topic.get("topicid") or topic.get("topic_id") or topic.get("id") or "")
+                            if ident:
+                                topics_by_id.setdefault(ident, topic)
+                except Exception as exc:
+                    topic_errors.append(str(exc)[:100])
+            topics = list(topics_by_id.values())
+            if not topics and topic_errors:
+                warnings.append("Topic listing failed for subject {}: {}".format(sid, topic_errors[-1]))
             for topic in topics:
                 tid=str(topic.get("topicid") or topic.get("topic_id") or topic.get("id") or "")
                 if not tid: continue
