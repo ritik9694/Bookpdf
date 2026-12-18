@@ -16,6 +16,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 import studio_adapters
+import telegram_publisher
 
 ROOT = Path(__file__).resolve().parent
 STUDIO_DIR = ROOT / "studio"
@@ -38,6 +39,15 @@ class MGSessionIn(BaseModel):
 
 class MGExtractIn(MGSessionIn):
     batch_id: str = Field(min_length=1, max_length=100)
+
+
+class TelegramChannelIn(BaseModel):
+    channel: str = Field(min_length=2, max_length=128)
+
+
+class TelegramPublishIn(TelegramChannelIn):
+    batch_name: str = Field(default="Bookpdf Batch", max_length=160)
+    items: list[dict[str, Any]] = Field(min_length=1, max_length=2000)
 
 
 class ProviderIn(BaseModel):
@@ -174,6 +184,51 @@ def mgconcept_extract(payload: MGExtractIn):
 @app.post("/api/adapters/mgconcept/logout")
 def mgconcept_logout(payload: MGSessionIn):
     return {"ok": studio_adapters.logout(payload.session_id)}
+
+
+@app.post("/api/telegram/check")
+def telegram_check(payload: TelegramChannelIn, authorization: Optional[str] = Header(default=None)):
+    _admin(authorization)
+    try:
+        return telegram_publisher.check_channel(payload.channel)
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/telegram/publish")
+def telegram_publish(payload: TelegramPublishIn, authorization: Optional[str] = Header(default=None)):
+    _admin(authorization)
+    try:
+        return telegram_publisher.start_job(payload.channel, payload.batch_name, payload.items)
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.get("/api/telegram/jobs/{job_id}")
+def telegram_job_status(job_id: str, authorization: Optional[str] = Header(default=None)):
+    _admin(authorization)
+    try:
+        return telegram_publisher.job_status(job_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.post("/api/telegram/jobs/{job_id}/pause")
+def telegram_job_pause(job_id: str, payload: dict[str, bool], authorization: Optional[str] = Header(default=None)):
+    _admin(authorization)
+    try:
+        return telegram_publisher.pause_job(job_id, bool(payload.get("paused", True)))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.post("/api/telegram/jobs/{job_id}/cancel")
+def telegram_job_cancel(job_id: str, authorization: Optional[str] = Header(default=None)):
+    _admin(authorization)
+    try:
+        return telegram_publisher.cancel_job(job_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
 
 
 @app.post("/api/decode/mgconcept")
