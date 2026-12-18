@@ -107,7 +107,7 @@ $("#webLogin").onclick=async()=>{
  const cfg=providers.find(x=>x.slug===slug), mode=cfg?.auth_mode||"login_token";
  const needsToken=webTokenOnly.has(slug)||mode==="bearer"||mode==="header";
  const needsCredentials=!needsToken&&mode!=="none";
- if(needsCredentials&&(!username||!password)&&!(slug==="appx-universal"&&token)){webStatus("Enter ID*Password or an AppX access token.");return}
+ if(needsCredentials&&(!username||(!password&&!(slug==="appx-universal"&&(token||username.includes("*")))))){webStatus("Enter ID*Password or an AppX access token.");return}
  if(needsToken&&!token){webStatus("Paste the provider access token.");return}
  $("#webLogin").disabled=true;webStatus("Connecting securely…");
  try{
