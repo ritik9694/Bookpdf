@@ -68,4 +68,8 @@ python run_services.py
 
 
 ### Universal AppX / TeachX / ClassX
+The AppX workbench supports either `ID*Password` in one field, separate ID + password, or a runtime access token. Opaque tokens may use the optional AppX User ID field. The multi-token checker accepts TXT lines or JSON token arrays, checks up to four tokens concurrently, and lets the user select a validated token for the normal login flow; token values remain in browser/server memory only and are not written to the registry.
+
+The adapter tries both `/post/userLogin` and `/post/login`, merges batch catalogs from `/get/mycoursev2` and `/get/mycourse` across folder modes, then traverses subjects, topics and concepts. Older hosts without the concepts endpoint fall back to the legacy concept IDs (1; Mission uses 4; the generic host probes 1 and 4). Folder modes 0, 1 and default are probed and deduplicated. Resource fields support the common AppX video/PDF aliases, and URL decoding accepts fixed-IV and IV-prefixed AES-CBC payloads, including URL-safe Base64. Host-specific API differences still require a live smoke test; a successful mock test is not proof that every institute host is compatible.
+
 Select **Universal AppX / TeachX / ClassX**, enter the institute HTTPS API origin, then sign in with ID/password or a bearer token. The adapter uses AppX headers, tries `/post/userLogin` and `/post/login`, lists batches from `/get/mycoursev2` or `/get/mycourse`, traverses subjects/topics, and applies the AppX AES-128-CBC URL decoder. Host-specific folder-wise payloads may still require a custom mapping. The upstream directory's claimed institute counts are not independently verified here; live compatibility must be smoke-tested per institute.
