@@ -329,6 +329,19 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
         result = studio_extended_adapters.login(slug, username, password, token, provider_config or {}, user_id)
         return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
                                       result.get("token", ""), extra=result.get("extra", {})))
+    if slug in ("graphy", "trainercentral"):
+        if not provider_config or not provider_config.get("base_url"):
+            raise ValueError("Enter the provider HTTPS portal URL first.")
+        fn = studio_extended_adapters.graphy_login if slug == "graphy" else studio_extended_adapters.trainercentral_login
+        result = fn(provider_config["base_url"], username, password, token)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
+    if slug == "utkarsh":
+        if not provider_config or not provider_config.get("base_url"):
+            raise ValueError("Enter the Utkarsh HTTPS portal URL first.")
+        result = studio_extended_adapters.utkarsh_login(provider_config["base_url"], username, password)
+        return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
+                                      result.get("token", ""), extra=result.get("extra", {})))
     if slug in ("videocrypt", "studylab"):
         result = studio_extended_adapters.videocrypt_login(slug, token, user_id)
         return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
@@ -486,7 +499,7 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
         http = requests.Session()
         body = {"mobile": username.strip(), "password": password, "android_id": "studio-client"}
         headers = {"Auth": app_auth, "Content-Type": "application/json"}
-        data = _json(http.post("http://api.chandrainstitute.com/api/v2/api.php/user/login",
+        data = _json(http.post("https://api.chandrainstitute.com/api/v2/api.php/user/login",
                                data=json.dumps(body), headers=headers, timeout=25), "Chandra login").get("response") or {}
         uid, auth = data.get("u_id"), data.get("auth_token")
         if not uid or not auth:
@@ -501,8 +514,9 @@ def batches(session_id: str) -> List[Dict[str, str]]:
     row = _get(session_id)
     if row.kind == "videocrypt":
         return studio_extended_adapters.videocrypt_batches(row)
-    if row.kind == "videocrypt":
-        return studio_extended_adapters.videocrypt_batches(row)
+    if row.kind == "graphy": return studio_extended_adapters.graphy_batches(row)
+    if row.kind == "trainercentral": return studio_extended_adapters.trainercentral_batches(row)
+    if row.kind == "utkarsh": return studio_extended_adapters.utkarsh_batches(row)
     if row.kind == "selectionway":
         return studio_extended_adapters.selectionway_batches(row)
     if row.kind in ("extended_moodle", "extended_kgs"):
@@ -578,7 +592,7 @@ def batches(session_id: str) -> List[Dict[str, str]]:
     if row.kind == "chandra":
         headers = {"Auth": os.environ.get("CHANDRA_APP_AUTH", "").strip(), "token": row.token}
         body = {"user_id": row.user_id, "course_type": "videos", "payment_type": "paid"}
-        data = _json(row.http.post("http://api.chandrainstitute.com/api/v2/api.php/get/all/course",
+        data = _json(row.http.post("https://api.chandrainstitute.com/api/v2/api.php/get/all/course",
                                    data=json.dumps(body), headers=headers, timeout=25),
                      "Batch list").get("response") or []
         return [{"id": str(x.get("cp_id") or ""), "name": str(x.get("title") or "Untitled batch")}
@@ -590,8 +604,9 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
     row = _get(session_id)
     if row.kind == "videocrypt":
         return studio_extended_adapters.videocrypt_extract(row, batch_id)
-    if row.kind == "videocrypt":
-        return studio_extended_adapters.videocrypt_extract(row, batch_id)
+    if row.kind == "graphy": return studio_extended_adapters.graphy_extract(row, batch_id)
+    if row.kind == "trainercentral": return studio_extended_adapters.trainercentral_extract(row, batch_id)
+    if row.kind == "utkarsh": return studio_extended_adapters.utkarsh_extract(row, batch_id)
     if row.kind == "selectionway":
         return studio_extended_adapters.selectionway_extract(row, batch_id)
     if row.kind in ("extended_moodle", "extended_kgs"):
@@ -876,7 +891,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
     elif row.kind == "chandra":
         auth = {"Auth": os.environ.get("CHANDRA_APP_AUTH", "").strip(), "token": row.token}
         subjects = _json(row.http.get(
-            "http://api.chandrainstitute.com/pdo/api/api.php/get/list/subjects/videos/all/" + batch_id,
+            "https://api.chandrainstitute.com/pdo/api/api.php/get/list/subjects/videos/all/" + batch_id,
             headers=auth, timeout=25), "Subject list").get("response") or []
         for sub in subjects:
             sid = str(sub.get("subject_id") or "")
@@ -884,7 +899,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 continue
             body = {"course_id": batch_id, "subject_id": sid, "u_id": row.user_id}
             chapters = _json(row.http.post(
-                "http://api.chandrainstitute.com/api/v2/api.php/get/class/all/chapters/list",
+                "https://api.chandrainstitute.com/api/v2/api.php/get/class/all/chapters/list",
                 data=json.dumps(body), headers=auth, timeout=25), "Chapter list").get("response") or []
             for chapter in chapters:
                 try:
