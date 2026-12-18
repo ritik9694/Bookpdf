@@ -488,12 +488,13 @@ def videocrypt_extract(row: Any, batch_id: str) -> Dict[str, Any]:
         ("/content/get_folder_list", {"course_id": course_id, "user_id": row.user_id, "appId": app_id}),
     ]
     payloads, errors = [], []
+    seen_urls = set()
     for endpoint, body in probes:
         try:
             data = _vc_payload(row.http.post(base + endpoint, json=body, timeout=35),
                                "VideoCrypt " + endpoint.rsplit("/", 1)[-1])
             if data:
-                payloads.append(data); _vc_walk(data, items, title, title)
+                payloads.append(data); _vc_walk(data, items, title, title, seen_urls)
         except Exception as exc:
             errors.append(str(exc)[:100])
     folder_ids = set()
@@ -512,7 +513,7 @@ def videocrypt_extract(row: Any, batch_id: str) -> Dict[str, Any]:
             data = _vc_payload(row.http.post(base + "/content/get_folder_list",
                 json={"folderid": folder_id, "userid": row.user_id, "app_id": app_id}, timeout=25),
                 "VideoCrypt folder")
-            _vc_walk(data, items, title, folder_id)
+            _vc_walk(data, items, title, folder_id, seen_urls)
         except Exception as exc: errors.append(str(exc)[:80])
     if not items:
         warnings.append("No direct HLS/MP4/PDF URLs found. Some VideoCrypt responses are AES-encrypted; this adapter does not embed app-private cipher keys. Updated payload schema or provider-authorized cipher configuration may be needed.")
