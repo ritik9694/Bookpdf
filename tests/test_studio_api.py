@@ -109,6 +109,16 @@ class StudioApiTests(unittest.TestCase):
                                        json={"session_id": session_id})
             self.assertEqual(expired.status_code, 400)
 
+    def test_telegram_publish_api_requires_admin(self):
+        response = self.client.post("/api/telegram/check", json={"channel": "@demo"})
+        self.assertEqual(response.status_code, 401)
+
+    def test_telegram_publish_api_requires_server_bot_token(self):
+        with patch.dict(os.environ, {"BOT_TOKEN": ""}):
+            response = self.client.post("/api/telegram/check", json={"channel": "@demo"}, headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("BOT_TOKEN", response.json()["detail"])
+
     def test_mgconcept_decode_endpoint(self):
         key = b"638udh3829162018"
         iv = b"0123456789abcdef"
