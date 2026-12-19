@@ -540,14 +540,21 @@ def batches(session_id: str) -> List[Dict[str, str]]:
         # Fast path: the normal AppX v2 catalog with folder_wise_course=0.
         # Older code always made six serial requests even after finding batches,
         # leaving the UI waiting on slow/unsupported fallback endpoints.
-        probes = [
-            ("/get/mycoursev2", {"userid": row.user_id, "folder_wise_course": "0"}),
-            ("/get/mycoursev2", {"userid": row.user_id, "folder_wise_course": "1"}),
-            ("/get/mycoursev2", {"userid": row.user_id}),
-            ("/get/mycourse", {"userid": row.user_id, "folder_wise_course": "0"}),
-            ("/get/mycourse", {"userid": row.user_id, "folder_wise_course": "1"}),
-            ("/get/mycourse", {"userid": row.user_id}),
-        ]
+        if (row.extra.get("provider_config", {}).get("legacy_appx_flow")):
+            # Match the original txtExtractor generic AppX handler: /get/mycourse?userid=...
+            probes = [
+                ("/get/mycourse", {"userid": row.user_id}),
+                ("/get/mycoursev2", {"userid": row.user_id}),
+            ]
+        else:
+            probes = [
+                ("/get/mycoursev2", {"userid": row.user_id, "folder_wise_course": "0"}),
+                ("/get/mycoursev2", {"userid": row.user_id, "folder_wise_course": "1"}),
+                ("/get/mycoursev2", {"userid": row.user_id}),
+                ("/get/mycourse", {"userid": row.user_id, "folder_wise_course": "0"}),
+                ("/get/mycourse", {"userid": row.user_id, "folder_wise_course": "1"}),
+                ("/get/mycourse", {"userid": row.user_id}),
+            ]
         for index, (path, params) in enumerate(probes):
             try:
                 payload = _json(row.http.get(base + path, params=params, timeout=(5, 12)),
@@ -697,8 +704,8 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 subject_errors.append(str(exc)[:100])
         subjects = list(subjects_by_id.values())
         if not subjects:
-            warnings.append("No subjects returned by this AppX host." +
-                            ((" " + subject_errors[-1]) if subject_errors else ""))
+            detail = subject_errors[-1] if subject_errors else "The endpoint returned no subject array."
+            warnings.append("No subjects returned by this AppX host. " + detail)
 
         seen_urls = set()
         decode_failures = 0
