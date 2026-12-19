@@ -714,7 +714,10 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     course_candidates.append(value)
         if str(batch_id) not in course_candidates:
             course_candidates.append(str(batch_id))
-        subject_modes = ("",) if config.get("legacy_appx_flow") else ("0", "1", "")
+        # Yodha's public course catalogue confirms the course ID, but its
+        # AppX tenant may expose subjects only through folder-wise mode.
+        subject_modes = (("", "0", "1") if row.slug == "yodha" else
+                         ("",) if config.get("legacy_appx_flow") else ("0", "1", ""))
         for course_candidate in course_candidates:
             for folder_mode in subject_modes:
                 params = {"courseid": course_candidate}
@@ -769,7 +772,8 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 continue
             topics_by_id: Dict[str, Dict[str, Any]] = {}
             topic_errors = []
-            topic_modes = ("",) if config.get("legacy_appx_flow") else ("0", "1", "")
+            topic_modes = (("", "0", "1") if row.slug == "yodha" else
+                           ("",) if config.get("legacy_appx_flow") else ("0", "1", ""))
             for folder_mode in topic_modes:
                 topic_params = {"courseid": batch_id, "subjectid": sid}
                 if folder_mode:
@@ -821,7 +825,8 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
 
                 content_by_signature: Dict[str, Dict[str, Any]] = {}
                 content_errors = []
-                content_modes = ("",) if config.get("legacy_appx_flow") else ("0", "1", "")
+                content_modes = (("", "0", "1") if row.slug == "yodha" else
+                                 ("",) if config.get("legacy_appx_flow") else ("0", "1", ""))
                 for cid in concept_ids:
                     for folder_mode in content_modes:
                         mode_params = {
