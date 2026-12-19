@@ -136,10 +136,21 @@ $("#webExtract").onclick=async()=>{
  $("#webExtract").disabled=true;$("#webExtractStatus").textContent="Extracting subjects, topics and resource links…";
  try{
   const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/extract",{session_id:webSessionId,batch_id:batchId});
-  const got=(d.items||[]).map(x=>({name:x.name,url:x.url,type:x.type,subject:x.subject,topic:x.topic}));
-  items=items.concat(got);$("#batchName").value=d.batch?.name||"Imported Batch";$("#batchId").value=batchId;
+  // Treat provider response fields as untrusted: some AppX tenants return objects
+  // instead of arrays for empty/single-result collections.
+  const rawItems=Array.isArray(d?.items)?d.items:[];
+  const rawWarnings=Array.isArray(d?.warnings)?d.warnings:[];
+  const got=rawItems.filter(x=>x&&typeof x==="object"&&!Array.isArray(x)).map(x=>({
+   name:String(x.name||x.title||"Untitled resource"),
+   url:String(x.url||""),
+   type:String(x.type||"other"),
+   subject:String(x.subject||""),
+   topic:String(x.topic||"")
+  })).filter(x=>/^https?:\\/\\//i.test(x.url));
+  items=items.concat(got);$("#batchName").value=d?.batch?.name||"Imported Batch";$("#batchId").value=batchId;
   update();view("batch");
-  $("#webExtractStatus").textContent="Imported "+got.length+" links. "+((d.warnings||[]).length?(d.warnings||[]).length+" warning(s): "+d.warnings.slice(0,3).join(" · "):"No extraction warnings.");
+  const shapeNote=(!Array.isArray(d?.items)?" Provider returned items as "+(d?.items===null?"null":typeof d?.items)+".":"");
+  $("#webExtractStatus").textContent="Imported "+got.length+" links. "+(rawWarnings.length?rawWarnings.length+" warning(s): "+rawWarnings.slice(0,3).map(String).join(" · "):"No extraction warnings.")+shapeNote;
  }catch(e){$("#webExtractStatus").textContent="Extraction failed: "+e.message}
  finally{$("#webExtract").disabled=false}
 };
