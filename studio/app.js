@@ -19,10 +19,42 @@ $("#playerClose").onclick=closePlayer;$("#playerModal").addEventListener("click"
 $("#rows").onclick=e=>{const p=e.target.closest("[data-play]");if(p){playItem(Number(p.dataset.play));return}const b=e.target.closest("[data-del]");if(b){items.splice(+b.dataset.del,1);update()}};
 $("#clearBatch").onclick=()=>{if(confirm("Clear all batch items?")){items=[];update()}};
 $("#sample").onclick=()=>{items=[{name:"Sample lecture",url:"https://cdn.example.com/lesson/master.m3u8",type:"video"},{name:"Class notes",url:"https://cdn.example.com/notes.pdf",type:"pdf"}];$("#batchName").value="Studio Demo Batch";$("#batchId").value="DEMO-001";update();view("batch")};
-$("#import").onclick=()=>$("#file").click();$("#file").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text()),a=Array.isArray(d)?d:(d.items||[]);items=a.map((x,i)=>{const u=x.url||x.link||x.download_link||"";return{name:x.name||x.title||"Resource "+(i+1),url:u,type:x.type||typ(u)}}).filter(x=>x.url);if(d.batch){$("#batchName").value=d.batch.name||"Imported Batch";$("#batchId").value=d.batch.id||"";$("#description").value=d.batch.description||""}update();alert("Imported "+items.length+" items")}catch(err){alert("Invalid JSON: "+err.message)}e.target.value=""};
+$("#import").onclick=()=>$("#file").click();$("#file").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text()),a=Array.isArray(d)?d:(d.items||[]);items=a.map((x,i)=>{const u=x.url||x.link||x.download_link||"";return{name:x.name||x.title||"Resource "+(i+1),url:u,type:x.type||typ(u),subject:x.subject||"",topic:x.topic||"",faculty:x.faculty||x.teacher||x.instructor||"",sequence:x.sequence||x.order||i+1}}).filter(x=>x.url);if(d.batch){$("#batchName").value=d.batch.name||"Imported Batch";$("#batchId").value=d.batch.id||"";$("#description").value=d.batch.description||""}update();alert("Imported "+items.length+" items")}catch(err){alert("Invalid JSON: "+err.message)}e.target.value=""};
 function manifest(){return{schemaVersion:1,batch:{name:$("#batchName").value,id:$("#batchId").value,description:$("#description").value},items,total:items.length,generatedAt:new Date().toISOString()}}
 function save(name,data,type){const a=document.createElement("a"),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
-$("#json").onclick=()=>save("batch-manifest.json",JSON.stringify(manifest(),null,2),"application/json");$("#txt").onclick=()=>save("batch-links.txt",items.map(x=>x.name+":"+x.url).join("\n"),"text/plain");
+$("#json").onclick=()=>save("batch-manifest.json",JSON.stringify(manifest(),null,2),"application/json");
+function qualityOf(url){const m=String(url||"").match(/\\/(240|360|480|720|1080)p\\//i);return m?Number(m[1]):0}
+function exportItems(){
+ const mode=$("#txtQuality")?.value||"best", sorted=items.map((x,i)=>({...x,_order:Number(x.sequence)||i+1})).sort((a,b)=>a._order-b._order);
+ if(mode==="all")return sorted;
+ const chosen=new Map();
+ for(const x of sorted){
+  if(x.type!=="video"){const key=[x.type,x.subject||"",x.topic||"",x.name||"",x.url].join("|");if(!chosen.has(key))chosen.set(key,x);continue}
+  const base=x.url.replace(/\\/(?:240|360|480|720|1080)p\\//i,"/{quality}p/").replace(/[?&]bitrate=[^&]*/ig,"").replace(/[?&]$/,"");
+  const key=[x.subject||"",x.topic||"",x.name||"",base].join("|"), prev=chosen.get(key);
+  if(!prev||qualityOf(x.url)>qualityOf(prev.url))chosen.set(key,x);
+ }
+ return [...chosen.values()].sort((a,b)=>a._order-b._order);
+}
+function txtExport(){
+ const selected=exportItems(), out=["COURSE: "+($("#batchName").value.trim()||"Untitled Batch"),"BATCH ID: "+($("#batchId").value.trim()||"N/A")];
+ const description=$("#description").value.trim();if(description)out.push("DESCRIPTION: "+description);
+ out.push("TOTAL RESOURCES: "+selected.length,"=".repeat(64));
+ let currentSubject="",currentFaculty="",currentTopic="",lesson=0;
+ for(const x of selected){
+  const subject=x.subject||"Uncategorised";
+  if(subject!==currentSubject){currentSubject=subject;currentTopic="";out.push("","SUBJECT: "+subject,"-".repeat(64))}
+  const faculty=x.faculty||x.teacher||x.instructor||"";
+  if(faculty&&faculty!==currentFaculty){currentFaculty=faculty;out.push("FACULTY: "+faculty)}
+  const topic=x.topic||"";
+  if(topic&&topic!==currentTopic){currentTopic=topic;out.push("","TOPIC: "+topic)}
+  if(x.type==="video"){lesson++;out.push(String(lesson)+". "+x.name+(qualityOf(x.url)?" ["+qualityOf(x.url)+"p]":""))}
+  else out.push((x.type||"RESOURCE").toUpperCase()+": "+x.name);
+  out.push(x.url);
+ }
+ return out.join("\\n")+"\\n";
+}
+$("#txt").onclick=()=>save("batch-links.txt",txtExport(),"text/plain;charset=utf-8");
 async function loadProviders(){try{const r=await fetch("/api/providers");if(!r.ok)throw Error("API "+r.status);const d=await r.json();providers=d.providers||[];renderProviders();renderWebProviderOptions();webProviderFields();$("#apiStatus").textContent="Connected · "+providers.length+" institutes"}catch(e){$("#apiStatus").textContent="API offline · run the Studio server to manage institutes";$("#providerList").innerHTML='<div class="notice"><b>Server not connected</b><span>Start with: uvicorn studio_api:app --host 0.0.0.0 --port 8000</span></div>'}}
 function renderProviders(){const badge=p=>p.status==="web_api_ready"?"WEB API READY":p.status==="existing_telegram"?"TELEGRAM HANDLER · WEB API NOT WIRED":"CONFIGURATION ONLY";
  $("#providerList").innerHTML=providers.length?providers.map(p=>'<article class="provider"><div class="providerTop"><b>'+esc(p.name)+'</b><span class="providerState">'+esc(badge(p))+'</span></div><p>'+esc(p.notes||p.adapter)+'</p><small>'+esc(p.adapter.toUpperCase())+' · '+esc(p.slug)+'</small><button class="removeProvider" data-remove="'+esc(p.slug)+'">Remove</button></article>').join(""):'<div class="empty">No institutes registered yet.</div>'}
@@ -161,7 +193,7 @@ $("#webExtract").onclick=async()=>{
   const rawWarnings=Array.isArray(d?.result?.warnings)?d.result.warnings:[];
   const got=rawItems.filter(x=>x&&typeof x==="object"&&!Array.isArray(x)).map(x=>({
    name:String(x.name||x.title||"Untitled resource"),url:String(x.url||""),type:String(x.type||"other"),
-   subject:String(x.subject||""),topic:String(x.topic||"")
+   subject:String(x.subject||""),topic:String(x.topic||""),faculty:String(x.faculty||x.teacher||x.instructor||""),sequence:Number(x.sequence||x.order||rawItems.indexOf(x)+1)
   })).filter(x=>/^https?:\/\//i.test(x.url));
   if(!Array.isArray(items))items=[];
   items=items.concat(got);$("#batchName").value=d?.result?.batch?.name||"Imported Batch";$("#batchId").value=batchId;
