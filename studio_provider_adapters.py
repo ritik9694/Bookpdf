@@ -720,6 +720,12 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                 node_id = str(_appx_value(node, "id", "folder_id", "folderId", "video_id", "videoId"))
                 name = str(_appx_value(node, "Title", "title", "name", "topic_name") or "Untitled resource")
                 kind = str(_appx_value(node, "material_type", "materialType", "type")).upper()
+                faculty_value = _appx_value(node, "faculty_name", "facultyName", "teacher_name",
+                                            "teacherName", "instructor_name", "instructorName",
+                                            "faculty", "teacher", "instructor")
+                if isinstance(faculty_value, dict):
+                    faculty_value = _appx_value(faculty_value, "name", "full_name", "title")
+                faculty = str(faculty_value or "").strip()
                 if kind == "FOLDER":
                     if node_id and node_id not in seen_folders:
                         folder_queue.append((node_id, name if not parent_name else parent_name + " / " + name))
@@ -728,12 +734,6 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                 if kind == "VIDEO":
                     video_count += 1
                     sequence = video_count
-                    faculty_value = _appx_value(node, "faculty_name", "facultyName", "teacher_name",
-                                                "teacherName", "instructor_name", "instructorName",
-                                                "faculty", "teacher", "instructor")
-                    if isinstance(faculty_value, dict):
-                        faculty_value = _appx_value(faculty_value, "name", "full_name", "title")
-                    faculty = str(faculty_value or "").strip()
                     if not node_id:
                         continue
                     # Some AppX tenants include encrypted media fields in the
@@ -751,7 +751,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                 for field in ("path", "backup_url", "backup_url2", "download_link", "downloadLink", "file_link", "video_url", "videoUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "url", "link"):
                                     raw = _appx_value(entry, field)
                                     if raw:
-                                        add_media(name, raw, "video", subject=parent_name, topic=name)
+                                        add_media(name, raw, "video", subject=parent_name, topic=name, faculty=faculty, sequence=sequence)
 
                     # Folder rows often already carry the decrypted media URL.
                     # Do not make a redundant detail request when we have it.
@@ -789,7 +789,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                             raw = _appx_value(detail, field)
                             if raw:
                                 add_media(detail_name, raw, "video",
-                                          subject=parent_name, topic=name)
+                                          subject=parent_name, topic=name, faculty=faculty, sequence=sequence)
                         links = _appx_value(detail, "download_links", "downloadLinks")
                         if isinstance(links, list):
                             for entry in links:
