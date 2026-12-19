@@ -909,6 +909,12 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 if video_id:
                     _item(items, chapter.get("chapter_name"), "https://youtu.be/" + video_id,
                           "video", subject=sub.get("subject_name", ""))
+    config = row.extra.get("provider_config") or {}
+    allowed_types = config.get("resource_types") or ["video", "pdf", "other"]
+    if isinstance(allowed_types, str):
+        allowed_types = [x.strip().lower() for x in allowed_types.split(",") if x.strip()]
+    allowed_types = {str(x).lower() for x in allowed_types}
+    items = [item for item in items if str(item.get("type", "other")).lower() in allowed_types]
     return {"batch": {"id": batch_id, "name": title}, "items": items, "warnings": warnings}
 
 
