@@ -536,6 +536,7 @@ def batches(session_id: str) -> List[Dict[str, str]]:
                             item.get("course_id") or item.get("courseId") or "")
                 if ident:
                     rows_by_id.setdefault(ident, item)
+        
 
         # Fast path: the normal AppX v2 catalog with folder_wise_course=0.
         # Older code always made six serial requests even after finding batches,
@@ -570,12 +571,28 @@ def batches(session_id: str) -> List[Dict[str, str]]:
         if not rows_by_id:
             detail = errors[-1] if errors else "empty catalog"
             raise ValueError("AppX host returned no batches from mycoursev2/mycourse: " + detail)
-        return [
-            {"id": ident,
-             "name": str(item.get("course_name") or item.get("courseName") or
-                         item.get("batch_name") or item.get("batchName") or item.get("name") or "Untitled batch")}
-            for ident, item in rows_by_id.items()
-        ]
+        # Keep a minimal in-memory catalogue snapshot so extraction can distinguish
+        # the displayed batch ID from a provider's alternate course identifier.
+        row.extra["appx_catalog_items"] = {}
+        result = []
+        for ident, item in rows_by_id.items():
+            name = str(item.get("course_name") or item.get("courseName") or
+                       item.get("batch_name") or item.get("batchName") or item.get("name") or "Untitled batch")
+            id_fields = {}
+            for key, value in item.items():
+                key_norm = str(key).lower().replace("-", "_")
+                if (key_norm in ("id", "courseid", "course_id", "courseid_enc",
+                                 "course_id_enc", "batchid", "batch_id", "productid",
+                                 "product_id") or
+                    ("course" in key_norm and "id" in key_norm)):
+                    if isinstance(value, (str, int)) and str(value).strip():
+                        id_fields[str(key)] = str(value)[:120]
+            row.extra["appx_catalog_items"][ident] = {
+                "name": name, "keys": sorted(str(k) for k in item.keys())[:60],
+                "id_fields": id_fields,
+            }
+            result.append({"id": ident, "name": name})
+        return result
     if row.kind in ("classx", "appx", "samyak"):
         base = row.extra["base"]
         path = "get/mycourseweb" if row.kind == "samyak" else "get/mycourse"
@@ -687,41 +704,62 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         subjects_by_id: Dict[str, Dict[str, Any]] = {}
         subject_errors = []
         subject_shapes = []
+        catalog_item = (row.extra.get("appx_catalog_items") or {}).get(str(batch_id), {})
+        id_fields = catalog_item.get("id_fields") or {}
+        course_candidates = []
+        for key in ("courseid", "course_id", "courseId", "courseid_enc",
+                    "course_id_enc", "batchid", "batch_id", "productid", "product_id", "id"):
+            for actual_key, value in id_fields.items():
+                if actual_key.lower() == key.lower() and value not in course_candidates:
+                    course_candidates.append(value)
+        if str(batch_id) not in course_candidates:
+            course_candidates.append(str(batch_id))
         subject_modes = ("",) if config.get("legacy_appx_flow") else ("0", "1", "")
-        for folder_mode in subject_modes:
-            params = {"courseid": batch_id}
-            if folder_mode:
-                params["folder_wise_course"] = folder_mode
-            try:
-                response = row.http.get(base + "/get/allsubjectfrmlivecourseclass",
-                                        params=params, timeout=25)
-                payload = _json(response, "Subject list")
-                found_rows = _find_array(payload)
-                # Keep only structural metadata in diagnostics; never log tokens,
-                # user records, emails, phone numbers or raw API response bodies.
-                data_value = payload.get("data")
-                subject_shapes.append(
-                    "HTTP {} keys={} data_type={} data_count={}".format(
-                        response.status_code,
-                        ",".join(sorted(str(k) for k in payload.keys())[:12]) or "-",
-                        type(data_value).__name__,
-                        len(data_value) if isinstance(data_value, (list, dict)) else "-"
+        for course_candidate in course_candidates:
+            for folder_mode in subject_modes:
+                params = {"courseid": course_candidate}
+                if folder_mode:
+                    params["folder_wise_course"] = folder_mode
+                try:
+                    response = row.http.get(base + "/get/allsubjectfrmlivecourseclass",
+                                            params=params, timeout=25)
+                    payload = _json(response, "Subject list")
+                    found_rows = _find_array(payload)
+                    # Keep only structural metadata in diagnostics; never log tokens,
+                    # user records, emails, phone numbers or raw API response bodies.
+                    data_value = payload.get("data")
+                    subject_shapes.append(
+                        "courseid={} HTTP {} keys={} data_type={} data_count={}".format(
+                            str(course_candidate)[:80], response.status_code,
+                            ",".join(sorted(str(k) for k in payload.keys())[:12]) or "-",
+                            type(data_value).__name__,
+                            len(data_value) if isinstance(data_value, (list, dict)) else "-"
+                        )
                     )
-                )
-                for subject in found_rows:
-                    if not isinstance(subject, dict):
-                        continue
-                    ident = str(_appx_value(subject, "subjectid", "subject_id", "subjectId", "id"))
-                    if ident:
-                        subjects_by_id.setdefault(ident, subject)
-            except Exception as exc:
-                subject_errors.append(str(exc)[:140])
+                    for subject in found_rows:
+                        if not isinstance(subject, dict):
+                            continue
+                        ident = str(_appx_value(subject, "subjectid", "subject_id", "subjectId", "id"))
+                        if ident:
+                            subjects_by_id.setdefault(ident, subject)
+                    if subjects_by_id:
+                        break
+                except Exception as exc:
+                    subject_errors.append(str(exc)[:140])
+            if subjects_by_id:
+                break
         subjects = list(subjects_by_id.values())
         if not subjects:
             detail = subject_errors[-1] if subject_errors else (
                 subject_shapes[-1] if subject_shapes else "No response metadata was available."
             )
-            warnings.append("No subjects returned by this AppX host. " + detail)
+            catalog_detail = ""
+            if catalog_item:
+                catalog_detail = " Batch catalogue keys={} ID fields={}".format(
+                    ",".join(catalog_item.get("keys") or [])[:500],
+                    json.dumps(id_fields, ensure_ascii=True)[:500]
+                )
+            warnings.append("No subjects returned by this AppX host. " + detail + catalog_detail)
 
         seen_urls = set()
         decode_failures = 0
