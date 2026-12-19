@@ -683,6 +683,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
         seen_urls.add(link)
         _item(items, name, link, kind, subject=subject, topic=topic)
 
+    detail_rate_limited = False
     # Root is -1 in the current AppX folder_contentsv3 contract. Paginate each
     # folder by offset and recurse only through rows explicitly marked FOLDER.
     while folder_queue and len(items) < MAX_ITEMS and folder_count < 2500:
@@ -727,6 +728,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     # Some AppX tenants include encrypted media fields in the
                     # folder row itself. Decode these with the same proven AppX
                     # AES-CBC decoder before making another API request.
+                    before_node_links = len(items)
                     for field in ("download_link", "downloadLink", "file_link", "fileLink", "video_url", "videoUrl", "video_link", "videoLink", "embed_url", "embedUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "download_url", "downloadUrl", "lesson_url", "encrypted_url", "encryptedUrl", "url", "link"):
                         raw = _appx_value(node, field)
                         if raw:
@@ -740,28 +742,26 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                     if raw:
                                         add_media(name, raw, "video", subject=parent_name, topic=name)
 
+                    # Folder rows often already carry the decrypted media URL.
+                    # Do not make a redundant detail request when we have it.
+                    if len(items) > before_node_links:
+                        continue
+                    # Once AppX starts rate-limiting detail lookups, stop probing
+                    # every remaining video. A 429 is a provider throttle, not a
+                    # reason to spend minutes retrying the same endpoint.
+                    if detail_rate_limited:
+                        continue
                     try:
-                        # Yodha rate-limits video detail lookups (HTTP 429). Pace
-                        # requests and retry transient throttling instead of
-                        # treating it as a decryption failure.
-                        if video_count > 1:
-                            time.sleep(1.0)
-                        video_response = None
-                        for attempt in range(5):
-                            video_response = row.http.get(
-                                base + "/get/fetchVideoDetailsById",
-                                params={"course_id": batch_id, "video_id": node_id,
-                                        "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
-                                timeout=30,
-                            )
-                            if video_response.status_code != 429:
-                                break
-                            retry_after = video_response.headers.get("Retry-After", "")
-                            try:
-                                wait_for = float(retry_after)
-                            except (TypeError, ValueError):
-                                wait_for = min(2 ** (attempt + 1), 16)
-                            time.sleep(max(1.0, min(wait_for, 20.0)))
+                        video_response = row.http.get(
+                            base + "/get/fetchVideoDetailsById",
+                            params={"course_id": batch_id, "video_id": node_id,
+                                    "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
+                            timeout=12,
+                        )
+                        if video_response.status_code == 429:
+                            detail_rate_limited = True
+                            warnings.append("Yodha video detail API rate-limited this session (HTTP 429); skipped remaining detail lookups and kept folder-row URLs.")
+                            continue
                         video_payload = _json(video_response, "Yodha video details")
                         detail = video_payload.get("data") or video_payload.get("result") or {}
                         if isinstance(detail, list):
