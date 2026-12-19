@@ -83,11 +83,11 @@ function webProviderFields(){
  const slug=$("#webProvider").value, p=providers.find(x=>x.slug===slug), mode=p?.auth_mode||"login_token";
  const appx=p?.adapter==="appx"||slug==="appx-universal"||slug==="parmar-academy"||slug==="yodha";
  $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
- $("#webBaseUrl").placeholder=slug==="yodha"?"https://yodhaappapi.classx.co.in":slug==="moodle"?"https://your-moodle-domain.com":slug==="graphy"?"https://your-graphy-portal.com":slug==="trainercentral"?"https://your-trainercentral-portal.com":slug==="utkarsh"?"https://e-utkarsh.com":"https://institute-api-origin.com";
+ $("#webBaseUrl").placeholder=slug==="moodle"?"https://your-moodle-domain.com":slug==="graphy"?"https://your-graphy-portal.com":slug==="trainercentral"?"https://your-trainercentral-portal.com":slug==="utkarsh"?"https://e-utkarsh.com":"https://institute-api-origin.com";
  $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
  $("#webUserIdWrap").hidden=!(appx||slug==="selectionway"||slug==="videocrypt");
  $("#appxTokenFileWrap").hidden=!appx;
- if(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh") $("#webBaseUrl").value=slug==="yodha"?"https://yodhaappapi.classx.co.in":(p?.base_url||"");
+ if(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh") $("#webBaseUrl").value=p?.base_url||(slug==="yodha"?"https://yodhaappapi.classx.co.in":"");
  const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
  $("#webTokenWrap").hidden=!(tokenOnly||appx||slug==="selectionway"||slug==="videocrypt"||slug==="graphy"||slug==="trainercentral");
  $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
