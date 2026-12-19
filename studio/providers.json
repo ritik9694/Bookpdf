@@ -12,11 +12,13 @@
       "video"
     ],
     "status": "needs_live_verification",
-    "notes": "Yodha-specific legacy AppX traversal: mycourse → subjects → topics → concept 1 → topic content, without folder_wise_course parameters. Login and batch listing are live-confirmed; direct media extraction remains under live verification.",
+    "notes": "Yodha-specific legacy AppX traversal: mycourse → subjects → topics → concept 1 → topic content, with start=-1 subject/topic pagination and empty/1/4 concept fallbacks. Login and batch listing are live-confirmed; direct media extraction remains under live verification.",
     "legacy_appx_flow": true,
     "skip_course_detail": true,
     "concept_ids": [
-      "1"
+      "",
+      "1",
+      "4"
     ]
   },
   {
