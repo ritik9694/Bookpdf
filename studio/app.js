@@ -148,7 +148,7 @@ $("#webExtract").onclick=async()=>{
    type:String(x.type||"other"),
    subject:String(x.subject||""),
    topic:String(x.topic||"")
-  })).filter(x=>/^https?:\\/\\//i.test(x.url));
+  })).filter(x=>/^https?:\/\//i.test(x.url));
   extractStage="merge resources";
   if(!Array.isArray(items))items=[];
   items=items.concat(got);$("#batchName").value=d?.batch?.name||"Imported Batch";$("#batchId").value=batchId;
