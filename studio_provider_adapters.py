@@ -293,13 +293,13 @@ def _appx_universal_login(slug, username, password, token, provider_config, user
                 response = http.post(base + path, data={"email": identity, "password": secret},
                                      headers=headers, timeout=(8, 25))
                 payload = _json(response, "AppX login")
-                data = payload.get("data") or payload.get("result") or payload
-                if not isinstance(data, dict):
-                    raise ValueError("Login response did not contain an account object.")
-                candidate_uid = (data.get("userid") or data.get("user_id") or
-                                 data.get("userId") or data.get("id") or "")
-                candidate_auth = (data.get("token") or data.get("auth_token") or
-                                  data.get("access_token") or data.get("authToken") or "")
+                # AppX hosts normally return data.userid + data.token, but some
+                # institutes wrap these under user/profile/result objects. Search
+                # the full decoded response instead of assuming one fixed envelope.
+                candidate_uid = _find_user_id(payload)
+                candidate_auth = _find_token(payload)
+                if not candidate_uid and isinstance(payload.get("data"), dict):
+                    candidate_uid = _find_user_id(payload.get("data"), True)
                 if candidate_uid and candidate_auth:
                     uid, auth = str(candidate_uid), str(candidate_auth)
                     break
@@ -1267,6 +1267,31 @@ def _find_array(value: Any) -> list:
                 if found:
                     return found
     return []
+
+
+def _find_user_id(value: Any, in_user_object: bool = False) -> str:
+    """Find the AppX account ID across nested response variants."""
+    if isinstance(value, list):
+        for child in value:
+            found = _find_user_id(child, in_user_object)
+            if found:
+                return found
+    elif isinstance(value, dict):
+        for key in ("userid", "user_id", "userId", "userID", "user-id"):
+            candidate = value.get(key)
+            if candidate not in (None, ""):
+                return str(candidate)
+        if in_user_object:
+            candidate = value.get("id") or value.get("_id")
+            if candidate not in (None, ""):
+                return str(candidate)
+        for key, child in value.items():
+            if isinstance(child, (dict, list)):
+                found = _find_user_id(child, in_user_object or str(key).lower() in
+                                      ("user", "users", "profile", "account", "customer"))
+                if found:
+                    return found
+    return ""
 
 
 def _find_token(value: Any) -> str:
