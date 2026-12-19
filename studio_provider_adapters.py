@@ -820,7 +820,13 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         if not items:
             warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
     if row.kind == "appx_universal" and row.slug == "yodha":
-        return _yodha_folder_extract(row, batch_id, title)
+        # Run the current folder-tree extractor first, then also run the original
+        # txtExtractor AppX subject/topic/concept pipeline as a compatibility
+        # fallback. Some Yodha batches expose content through only one of these.
+        folder_result = _yodha_folder_extract(row, batch_id, title)
+        items.extend(folder_result.get("items") or [])
+        warnings.extend(folder_result.get("warnings") or [])
+        title = (folder_result.get("batch") or {}).get("name") or title
     if row.kind == "appx_universal":
         base = row.extra["base"]
         config = row.extra.get("provider_config") or {}
@@ -915,7 +921,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 )
             warnings.append("No subjects returned by this AppX host. " + detail + catalog_detail)
 
-        seen_urls = set()
+        seen_urls = {str(x.get("url")) for x in items if isinstance(x, dict) and x.get("url")}
         decode_failures = 0
         for sub in subjects:
             sid = str(_appx_value(sub, "subjectid", "subject_id", "subjectId", "id"))
