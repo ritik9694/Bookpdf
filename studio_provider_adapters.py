@@ -676,12 +676,14 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
     except Exception as exc:
         warnings.append("Course detail unavailable: " + str(exc)[:120])
 
-    def add_media(name: str, raw: Any, kind: str, subject: str = "", topic: str = "") -> None:
+    def add_media(name: str, raw: Any, kind: str, subject: str = "", topic: str = "",
+                   faculty: str = "", sequence: int = 0) -> None:
         link = _decrypt_appx(raw)
         if not link or link in seen_urls:
             return
         seen_urls.add(link)
-        _item(items, name, link, kind, subject=subject, topic=topic)
+        _item(items, name, link, kind, subject=subject, topic=topic,
+              faculty=faculty, sequence=sequence)
 
     detail_rate_limited = False
     detail_lookup_count = 0
@@ -725,6 +727,13 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
 
                 if kind == "VIDEO":
                     video_count += 1
+                    sequence = video_count
+                    faculty_value = _appx_value(node, "faculty_name", "facultyName", "teacher_name",
+                                                "teacherName", "instructor_name", "instructorName",
+                                                "faculty", "teacher", "instructor")
+                    if isinstance(faculty_value, dict):
+                        faculty_value = _appx_value(faculty_value, "name", "full_name", "title")
+                    faculty = str(faculty_value or "").strip()
                     if not node_id:
                         continue
                     # Some AppX tenants include encrypted media fields in the
@@ -734,7 +743,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     for field in ("download_link", "downloadLink", "file_link", "fileLink", "video_url", "videoUrl", "video_link", "videoLink", "embed_url", "embedUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "download_url", "downloadUrl", "lesson_url", "encrypted_url", "encryptedUrl", "url", "link"):
                         raw = _appx_value(node, field)
                         if raw:
-                            add_media(name, raw, "video", subject=parent_name, topic=name)
+                            add_media(name, raw, "video", subject=parent_name, topic=name, faculty=faculty, sequence=sequence)
                     node_links = _appx_value(node, "download_links", "downloadLinks")
                     if isinstance(node_links, list):
                         for entry in node_links:
@@ -801,7 +810,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         raw = _appx_value(node, field)
                         if raw:
                             add_media(name, raw, "pdf" if kind != "IMAGE" else "image",
-                                      subject=parent_name)
+                                      subject=parent_name, faculty=faculty, sequence=video_count)
                             break
 
             if len(rows) < page_size:
