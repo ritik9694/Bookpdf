@@ -106,6 +106,12 @@ async function webRequest(path,body){
  if(!r.ok)throw Error(d.detail||"Provider request failed ("+r.status+")");
  return d;
 }
+async function webGet(path){
+ const r=await fetch(path,{method:"GET",headers:{"Accept":"application/json"}});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok)throw Error(d.detail||"Provider request failed ("+r.status+")");
+ return d;
+}
 $("#webProvider").onchange=()=>{
  if(webSessionId){webStatus("Sign out before switching provider.");return}
  webProviderFields();
@@ -146,7 +152,7 @@ $("#webExtract").onclick=async()=>{
   let d=null;
   while(true){
    await new Promise(resolve=>setTimeout(resolve,2000));
-   d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/extract/jobs/"+encodeURIComponent(jobId)+"?session_id="+encodeURIComponent(webSessionId),{});
+   d=await webGet("/api/adapters/"+encodeURIComponent(slug)+"/extract/jobs/"+encodeURIComponent(jobId)+"?session_id="+encodeURIComponent(webSessionId));
    if(d.state==="completed")break;
    if(d.state==="failed")throw Error(d.error||"Provider extraction failed.");
    $("#webExtractStatus").textContent="Extraction "+(d.state||"running")+" · "+(d.stage||"working")+"… Keep this page open; you can wait while the server processes the batch.";
