@@ -3,17 +3,16 @@
     "name": "Yodha",
     "slug": "quantum-academy",
     "adapter": "appx",
-    "base_url": "https://yodha.classx.co.in",
+    "base_url": "https://yodhaappapi.classx.co.in",
     "login_path": "/post/userLogin · /post/login",
     "batches_path": "/get/mycoursev2 · /get/mycourse",
     "contents_path": "/get/allsubjectfrmlivecourseclass → /get/alltopicfrmlivecourseclass → /get/allconceptfrmlivecourseclass → /get/livecourseclassbycoursesubtopconceptapiv3",
     "auth_mode": "login_token",
     "resource_types": [
-      "video",
-      "pdf"
+      "video"
     ],
-    "status": "web_api_ready",
-    "notes": "Yodha AppX/ClassX host. Uses the shared AppX login/token, batch discovery, folder-wise subject/topic/concept traversal and encrypted media URL decoder. Host supplied by user; confirm login and payload compatibility with a live account."
+    "status": "needs_live_verification",
+    "notes": "Yodha AppX API origin confirmed from the website base_url cookie and unauthenticated API probes. Uses shared AppX login/token and course traversal; video-only extraction is enabled. Live account login, batch listing and playable video URLs still require verification."
   },
   {
     "name": "Parmar Academy",
