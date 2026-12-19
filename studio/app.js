@@ -8,7 +8,7 @@ function update(){const tgCount=$("#tgQueueCount");if(tgCount)tgCount.textConten
  $("#shown").textContent=a.length+" shown / "+items.length+" total";
  $("#rows").innerHTML=a.length?a.map(x=>'<tr><td>'+esc(x.name)+'</td><td><span class="chip '+esc(x.type)+'">'+esc(x.type.toUpperCase())+'</span></td><td class="url" title="'+esc(x.url)+'">'+esc(x.url)+'</td><td><button class="del" data-del="'+x.i+'">×</button></td></tr>').join(""):'<tr><td colspan="4" class="empty">No matching resources</td></tr>'}
 function parse(){let n=0;$("#source").value.split(/\r?\n/).forEach(line=>{line=line.trim();if(!line)return;const m=line.match(/^(.*?)\s*[:|]\s*(https?:\/\/\S+)$/i),u=m?m[2]:(line.match(/https?:\/\/\S+/i)||[])[0];if(!u)return;items.push({name:m?m[1].trim():(u.split("/").pop().split("?")[0]||"Resource "+(items.length+1)),url:u,type:typ(u)});n++});$("#source").value="";update();alert(n+" link(s) parsed")}
-function view(v){$$(".view").forEach(x=>x.classList.toggle("active",x.id===v));$("nav button").forEach(x=>x.classList.toggle("active",x.dataset.view===v));$("#title").textContent=({overview:"Overview",batch:"Batch Extractor",telegram:"Telegram Bot",cipher:"Cipher Lab",providers:"Provider Adapters",export:"Export & Commands"})[v];$("#side").classList.remove("open")}
+function view(v){Array.from(document.querySelectorAll(".view")).forEach(x=>x.classList.toggle("active",x.id===v));Array.from(document.querySelectorAll("nav button")).forEach(x=>x.classList.toggle("active",x.dataset.view===v));$("#title").textContent=({overview:"Overview",batch:"Batch Extractor",telegram:"Telegram Bot",cipher:"Cipher Lab",providers:"Provider Adapters",export:"Export & Commands"})[v];$("#side").classList.remove("open")}
 $$("nav button").forEach(b=>b.onclick=()=>view(b.dataset.view));$$("[data-go]").forEach(b=>b.onclick=()=>view(b.dataset.go));$("#menu").onclick=()=>$("#side").classList.toggle("open");
 $("#parse").onclick=parse;$("#clearSource").onclick=()=>$("#source").value="";$("#filter").onchange=update;$("#search").oninput=update;
 $("#rows").onclick=e=>{const b=e.target.closest("[data-del]");if(b){items.splice(+b.dataset.del,1);update()}};
@@ -135,7 +135,9 @@ $("#webExtract").onclick=async()=>{
  if(!webSessionId||!batchId){$("#webExtractStatus").textContent="Sign in and select a batch first.";return}
  $("#webExtract").disabled=true;$("#webExtractStatus").textContent="Extracting subjects, topics and resource links…";
  try{
+  let extractStage="request";
   const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/extract",{session_id:webSessionId,batch_id:batchId});
+  extractStage="normalize response";
   // Treat provider response fields as untrusted: some AppX tenants return objects
   // instead of arrays for empty/single-result collections.
   const rawItems=Array.isArray(d?.items)?d.items:[];
@@ -147,11 +149,14 @@ $("#webExtract").onclick=async()=>{
    subject:String(x.subject||""),
    topic:String(x.topic||"")
   })).filter(x=>/^https?:\\/\\//i.test(x.url));
+  extractStage="merge resources";
+  if(!Array.isArray(items))items=[];
   items=items.concat(got);$("#batchName").value=d?.batch?.name||"Imported Batch";$("#batchId").value=batchId;
+  extractStage="refresh batch view";
   update();view("batch");
   const shapeNote=(!Array.isArray(d?.items)?" Provider returned items as "+(d?.items===null?"null":typeof d?.items)+".":"");
   $("#webExtractStatus").textContent="Imported "+got.length+" links. "+(rawWarnings.length?rawWarnings.length+" warning(s): "+rawWarnings.slice(0,3).map(String).join(" · "):"No extraction warnings.")+shapeNote;
- }catch(e){$("#webExtractStatus").textContent="Extraction failed: "+e.message}
+ }catch(e){const detail=(e&&e.stack)?String(e.stack).split("\n").slice(0,3).join(" | "):"";$("#webExtractStatus").textContent="Extraction failed at "+(typeof extractStage==="string"?extractStage:"unknown")+": "+(e&&e.message?e.message:String(e))+(detail?" ["+detail+"]":"")}
  finally{$("#webExtract").disabled=false}
 };
 $("#webLogout").onclick=async()=>{
