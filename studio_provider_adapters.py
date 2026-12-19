@@ -527,24 +527,39 @@ def batches(session_id: str) -> List[Dict[str, str]]:
         base = row.extra["base"]
         rows_by_id: Dict[str, Dict[str, Any]] = {}
         errors = []
-        # Probe both catalog endpoints and both folder modes; merge by course ID.
-        for path in ("/get/mycoursev2", "/get/mycourse"):
-            for folder_mode in ("0", "1", ""):
-                params = {"userid": row.user_id}
-                if folder_mode:
-                    params["folder_wise_course"] = folder_mode
-                try:
-                    payload = _json(row.http.get(base + path, params=params, timeout=25),
-                                    "AppX batch list")
-                    for item in _find_array(payload):
-                        if not isinstance(item, dict):
-                            continue
-                        ident = str(item.get("id") or item.get("courseid") or
-                                    item.get("course_id") or item.get("courseId") or "")
-                        if ident:
-                            rows_by_id.setdefault(ident, item)
-                except Exception as exc:
-                    errors.append(str(exc)[:100])
+
+        def collect(payload):
+            for item in _find_array(payload):
+                if not isinstance(item, dict):
+                    continue
+                ident = str(item.get("id") or item.get("courseid") or
+                            item.get("course_id") or item.get("courseId") or "")
+                if ident:
+                    rows_by_id.setdefault(ident, item)
+
+        # Fast path: the normal AppX v2 catalog with folder_wise_course=0.
+        # Older code always made six serial requests even after finding batches,
+        # leaving the UI waiting on slow/unsupported fallback endpoints.
+        probes = [
+            ("/get/mycoursev2", {"userid": row.user_id, "folder_wise_course": "0"}),
+            ("/get/mycoursev2", {"userid": row.user_id, "folder_wise_course": "1"}),
+            ("/get/mycoursev2", {"userid": row.user_id}),
+            ("/get/mycourse", {"userid": row.user_id, "folder_wise_course": "0"}),
+            ("/get/mycourse", {"userid": row.user_id, "folder_wise_course": "1"}),
+            ("/get/mycourse", {"userid": row.user_id}),
+        ]
+        for index, (path, params) in enumerate(probes):
+            try:
+                payload = _json(row.http.get(base + path, params=params, timeout=(5, 12)),
+                                "AppX batch list")
+                collect(payload)
+                if rows_by_id:
+                    # Keep the first valid catalogue. Only try legacy variants
+                    # when the preferred response is empty; this avoids slow
+                    # sequential probes on the common working AppX endpoint.
+                    break
+            except Exception as exc:
+                errors.append(str(exc)[:100])
         if not rows_by_id:
             detail = errors[-1] if errors else "empty catalog"
             raise ValueError("AppX host returned no batches from mycoursev2/mycourse: " + detail)
