@@ -12,7 +12,12 @@
       "video"
     ],
     "status": "needs_live_verification",
-    "notes": "Yodha AppX API origin confirmed from the website base_url cookie and unauthenticated API probes. Uses shared AppX login/token and course traversal; video-only extraction is enabled. Live account login, batch listing and playable video URLs still require verification."
+    "notes": "Yodha-specific legacy AppX traversal: mycourse → subjects → topics → concept 1 → topic content, without folder_wise_course parameters. Login and batch listing are live-confirmed; direct media extraction remains under live verification.",
+    "legacy_appx_flow": true,
+    "skip_course_detail": true,
+    "concept_ids": [
+      "1"
+    ]
   },
   {
     "name": "Parmar Academy",
