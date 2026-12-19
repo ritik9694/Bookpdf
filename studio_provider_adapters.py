@@ -528,8 +528,6 @@ def batches(session_id: str) -> List[Dict[str, str]]:
         return studio_extended_adapters.batches(row)
     if row.kind == "vidyagram":
         return _vidyagram_catalog(row)
-    if row.kind == "appx_universal" and row.slug == "yodha":
-        return _yodha_folder_extract(row, batch_id, title)
     if row.kind == "appx_universal":
         base = row.extra["base"]
         rows_by_id: Dict[str, Dict[str, Any]] = {}
@@ -821,6 +819,8 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         _vidyagram_walk(row, payload, items, {batch_id} if batch_id != "VG-EBOOKS-PACK" else set())
         if not items:
             warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
+    if row.kind == "appx_universal" and row.slug == "yodha":
+        return _yodha_folder_extract(row, batch_id, title)
     if row.kind == "appx_universal":
         base = row.extra["base"]
         config = row.extra.get("provider_config") or {}
