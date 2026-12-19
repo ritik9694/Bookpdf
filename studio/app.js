@@ -23,14 +23,14 @@ $("#import").onclick=()=>$("#file").click();$("#file").onchange=async e=>{try{co
 function manifest(){return{schemaVersion:1,batch:{name:$("#batchName").value,id:$("#batchId").value,description:$("#description").value},items,total:items.length,generatedAt:new Date().toISOString()}}
 function save(name,data,type){const a=document.createElement("a"),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
 $("#json").onclick=()=>save("batch-manifest.json",JSON.stringify(manifest(),null,2),"application/json");
-function qualityOf(url){const m=String(url||"").match(\/(240|360|480|720|1080)p\\//i);return m?Number(m[1]):0}
+function qualityOf(url){const m=String(url||"").match(/\/(240|360|480|720|1080)p\//i);return m?Number(m[1]):0}
 function exportItems(){
  const mode=$("#txtQuality")?.value||"best", sorted=items.map((x,i)=>({...x,_order:Number(x.sequence)||i+1})).sort((a,b)=>a._order-b._order);
  if(mode==="all")return sorted;
  const chosen=new Map();
  for(const x of sorted){
   if(x.type!=="video"){const key=[x.type,x.subject||"",x.topic||"",x.name||"",x.url].join("|");if(!chosen.has(key))chosen.set(key,x);continue}
-  const base=x.url.replace(\/(?:240|360|480|720|1080)p\\//i,"/{quality}p/").replace(/[?&]bitrate=[^&]*/ig,"").replace(/[?&]$/,"");
+  const base=x.url.replace(/\/(?:240|360|480|720|1080)p\//i,"/{quality}p/").replace(/[?&]bitrate=[^&]*/ig,"").replace(/[?&]$/,"");
   const key=[x.subject||"",x.topic||"",x.name||"",base].join("|"), prev=chosen.get(key);
   if(!prev||qualityOf(x.url)>qualityOf(prev.url))chosen.set(key,x);
  }
