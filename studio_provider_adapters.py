@@ -587,9 +587,17 @@ def batches(session_id: str) -> List[Dict[str, str]]:
                     ("course" in key_norm and "id" in key_norm)):
                     if isinstance(value, (str, int)) and str(value).strip():
                         id_fields[str(key)] = str(value)[:120]
+            safe_meta = {}
+            for meta_key in ("folder_wise_course", "course_type", "courseType",
+                             "is_combo", "combo_slug", "course_slug",
+                             "parent_course_id", "parent_courseid",
+                             "enable_download", "enable_drip", "expiry_mode"):
+                value = item.get(meta_key)
+                if isinstance(value, (str, int, float, bool)) and str(value).strip():
+                    safe_meta[meta_key] = str(value)[:120]
             row.extra["appx_catalog_items"][ident] = {
                 "name": name, "keys": sorted(str(k) for k in item.keys())[:60],
-                "id_fields": id_fields,
+                "id_fields": id_fields, "safe_meta": safe_meta,
             }
             result.append({"id": ident, "name": name})
         return result
@@ -721,7 +729,12 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
             course_candidates.append(str(batch_id))
         # Yodha's public course catalogue confirms the course ID, but its
         # AppX tenant may expose subjects only through folder-wise mode.
-        subject_modes = (("", "0", "1") if row.slug == "yodha" else
+        catalog_meta = catalog_item.get("safe_meta") or {}
+        catalog_folder_mode = str(catalog_meta.get("folder_wise_course") or "").strip()
+        subject_modes = (tuple(dict.fromkeys(
+                            [catalog_folder_mode, "", "0", "1"] if catalog_folder_mode
+                            else ["", "0", "1"]
+                         )) if row.slug == "yodha" else
                          ("",) if config.get("legacy_appx_flow") else ("0", "1", ""))
         for course_candidate in course_candidates:
             for folder_mode in subject_modes:
@@ -730,6 +743,9 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 # subject endpoint. The older txtExtractor fork uses this form.
                 if row.slug == "yodha":
                     params["start"] = "-1"
+                    # Yodha's tenant may scope course subjects to the signed-in
+                    # learner, unlike the generic AppX public hierarchy endpoint.
+                    params["userid"] = row.user_id
                 if folder_mode:
                     params["folder_wise_course"] = folder_mode
                 try:
@@ -768,9 +784,10 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                       "No response metadata was available.")
             catalog_detail = ""
             if catalog_item:
-                catalog_detail = " Batch catalogue keys={} ID fields={}".format(
+                catalog_detail = " Batch catalogue keys={} ID fields={} safe_meta={}".format(
                     ",".join(catalog_item.get("keys") or [])[:500],
-                    json.dumps(id_fields, ensure_ascii=True)[:500]
+                    json.dumps(id_fields, ensure_ascii=True)[:500],
+                    json.dumps(catalog_meta, ensure_ascii=True)[:300]
                 )
             warnings.append("No subjects returned by this AppX host. " + detail + catalog_detail)
 
