@@ -718,6 +718,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         subject_errors = []
         subject_shapes = []
         catalog_item = (row.extra.get("appx_catalog_items") or {}).get(str(batch_id), {})
+        catalog_meta = catalog_item.get("safe_meta") or {}
         id_fields = catalog_item.get("id_fields") or {}
         course_candidates = []
         for key in ("courseid", "course_id", "courseId", "courseid_enc",
