@@ -255,7 +255,10 @@ def provider_login(slug: str, payload: ProviderLoginIn):
         raise HTTPException(400, "Use the MGConcept login panel.")
     try:
         config = next((row for row in _read() if row.get("slug") == slug), None)
-        if (((slug == "appx-universal") or ((config or {}).get("adapter") == "appx") or slug in ("moodle", "graphy", "trainercentral", "utkarsh")) and payload.base_url): config = {**(config or {}), "base_url": payload.base_url}
+        if slug == "yodha" and not config:
+            seed = json.loads((STUDIO_DIR / "providers.json").read_text("utf-8"))
+            config = next((row for row in seed if row.get("slug") == "yodha"), None)
+        if (((slug == "appx-universal") or ((config or {}).get("adapter") == "appx") or slug in ("yodha", "moodle", "graphy", "trainercentral", "utkarsh")) and payload.base_url): config = {**(config or {}), "base_url": payload.base_url}
         return studio_provider_adapters.login(slug, payload.username, payload.password, payload.token, config, payload.user_id)
     except Exception as exc:
         raise HTTPException(400, str(exc)[:300])
