@@ -139,30 +139,30 @@ $("#webLogin").onclick=async()=>{
 $("#webExtract").onclick=async()=>{
  const slug=$("#webProvider").value,batchId=$("#webBatch").value;
  if(!webSessionId||!batchId){$("#webExtractStatus").textContent="Sign in and select a batch first.";return}
- $("#webExtract").disabled=true;$("#webExtractStatus").textContent="Extracting subjects, topics and resource links…";
+ $("#webExtract").disabled=true;$("#webExtractStatus").textContent="Starting background extraction…";
  try{
-  let extractStage="request";
-  const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/extract",{session_id:webSessionId,batch_id:batchId});
-  extractStage="normalize response";
-  // Treat provider response fields as untrusted: some AppX tenants return objects
-  // instead of arrays for empty/single-result collections.
-  const rawItems=Array.isArray(d?.items)?d.items:[];
-  const rawWarnings=Array.isArray(d?.warnings)?d.warnings:[];
+  const started=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/extract/start",{session_id:webSessionId,batch_id:batchId});
+  const jobId=started.job_id;
+  let d=null;
+  while(true){
+   await new Promise(resolve=>setTimeout(resolve,2000));
+   d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/extract/jobs/"+encodeURIComponent(jobId)+"?session_id="+encodeURIComponent(webSessionId),{});
+   if(d.state==="completed")break;
+   if(d.state==="failed")throw Error(d.error||"Provider extraction failed.");
+   $("#webExtractStatus").textContent="Extraction "+(d.state||"running")+" · "+(d.stage||"working")+"… Keep this page open; you can wait while the server processes the batch.";
+  }
+  const rawItems=Array.isArray(d?.result?.items)?d.result.items:[];
+  const rawWarnings=Array.isArray(d?.result?.warnings)?d.result.warnings:[];
   const got=rawItems.filter(x=>x&&typeof x==="object"&&!Array.isArray(x)).map(x=>({
-   name:String(x.name||x.title||"Untitled resource"),
-   url:String(x.url||""),
-   type:String(x.type||"other"),
-   subject:String(x.subject||""),
-   topic:String(x.topic||"")
+   name:String(x.name||x.title||"Untitled resource"),url:String(x.url||""),type:String(x.type||"other"),
+   subject:String(x.subject||""),topic:String(x.topic||"")
   })).filter(x=>/^https?:\/\//i.test(x.url));
-  extractStage="merge resources";
   if(!Array.isArray(items))items=[];
-  items=items.concat(got);$("#batchName").value=d?.batch?.name||"Imported Batch";$("#batchId").value=batchId;
-  extractStage="refresh batch view";
+  items=items.concat(got);$("#batchName").value=d?.result?.batch?.name||"Imported Batch";$("#batchId").value=batchId;
   update();view("batch");
-  const shapeNote=(!Array.isArray(d?.items)?" Provider returned items as "+(d?.items===null?"null":typeof d?.items)+".":"");
+  const shapeNote=(!Array.isArray(d?.result?.items)?" Provider returned items as "+(d?.result?.items===null?"null":typeof d?.result?.items)+".":"");
   $("#webExtractStatus").textContent="Imported "+got.length+" links. "+(rawWarnings.length?rawWarnings.length+" warning(s): "+rawWarnings.slice(0,3).map(String).join(" · "):"No extraction warnings.")+shapeNote;
- }catch(e){const detail=(e&&e.stack)?String(e.stack).split("\n").slice(0,3).join(" | "):"";$("#webExtractStatus").textContent="Extraction failed at "+(typeof extractStage==="string"?extractStage:"unknown")+": "+(e&&e.message?e.message:String(e))+(detail?" ["+detail+"]":"")}
+ }catch(e){$("#webExtractStatus").textContent="Extraction failed: "+(e&&e.message?e.message:String(e))}
  finally{$("#webExtract").disabled=false}
 };
 $("#webLogout").onclick=async()=>{
