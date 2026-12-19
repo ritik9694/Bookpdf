@@ -1,7 +1,7 @@
 [
   {
     "name": "Yodha",
-    "slug": "quantum-academy",
+    "slug": "yodha",
     "adapter": "appx",
     "base_url": "https://yodhaappapi.classx.co.in",
     "login_path": "/post/userLogin · /post/login",
