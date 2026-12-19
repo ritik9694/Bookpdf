@@ -684,6 +684,8 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
         _item(items, name, link, kind, subject=subject, topic=topic)
 
     detail_rate_limited = False
+    detail_lookup_count = 0
+    max_detail_lookups = 8
     # Root is -1 in the current AppX folder_contentsv3 contract. Paginate each
     # folder by offset and recurse only through rows explicitly marked FOLDER.
     while folder_queue and len(items) < MAX_ITEMS and folder_count < 2500:
@@ -751,7 +753,12 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     # reason to spend minutes retrying the same endpoint.
                     if detail_rate_limited:
                         continue
+                    if detail_lookup_count >= max_detail_lookups:
+                        if not any("detail lookup limit" in warning.lower() for warning in warnings):
+                            warnings.append("Stopped after 8 Yodha video-detail lookups to avoid provider throttling; remaining folder rows were scanned for direct URLs.")
+                        continue
                     try:
+                        detail_lookup_count += 1
                         video_response = row.http.get(
                             base + "/get/fetchVideoDetailsById",
                             params={"course_id": batch_id, "video_id": node_id,
