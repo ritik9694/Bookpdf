@@ -5,3 +5,6 @@
 #tgProgressBar{height:100%;width:0;background:var(--accent,#48a7ff);transition:width .25s}
 .pill.success{color:#70e0a1;border-color:#26734b}
 #tgPublishSummary{overflow-wrap:anywhere}
+
+/* In-workbench HLS/video preview */
+.playerModal{position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.84);display:grid;place-items:center;padding:16px}.playerModal[hidden]{display:none}.playerPanel{width:min(920px,100%);background:#111827;color:#fff;border:1px solid #374151;border-radius:14px;padding:14px}.playerHead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.playerHead button,.preview{cursor:pointer}.playerPanel video{display:block;width:100%;max-height:72vh;background:#000;border-radius:8px}.playerPanel p{font-size:13px;color:#cbd5e1;margin:10px 0 0}.url a{color:inherit;text-decoration:underline;overflow-wrap:anywhere}.preview{margin-right:6px}
