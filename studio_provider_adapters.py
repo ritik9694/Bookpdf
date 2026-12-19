@@ -1295,14 +1295,22 @@ def _find_user_id(value: Any, in_user_object: bool = False) -> str:
 
 
 def _find_token(value: Any) -> str:
-    if isinstance(value, dict):
-        for key in ("access_token", "accessToken", "token", "authToken", "auth_token", "jwt", "jwtToken"):
-            if value.get(key):
-                return str(value[key])
-        for child in value.values():
+    # AppX gateways may wrap login data in a list (e.g. data: [{...}]).
+    if isinstance(value, list):
+        for child in value:
             found = _find_token(child)
             if found:
                 return found
+    elif isinstance(value, dict):
+        for key in ("access_token", "accessToken", "token", "authToken", "auth_token", "jwt", "jwtToken"):
+            candidate = value.get(key)
+            if candidate not in (None, "") and not isinstance(candidate, (dict, list)):
+                return str(candidate)
+        for child in value.values():
+            if isinstance(child, (dict, list)):
+                found = _find_token(child)
+                if found:
+                    return found
     return ""
 
 
