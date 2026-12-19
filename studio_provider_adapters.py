@@ -798,7 +798,8 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                         raw = _appx_value(entry, field)
                                         if raw:
                                             add_media(detail_name, raw, "video",
-                                                      subject=parent_name, topic=name)
+                                                      subject=parent_name, topic=name,
+                                                      faculty=faculty, sequence=sequence)
                     except Exception as exc:
                         warnings.append("Video {} detail failed: {}".format(
                             node_id[:50], str(exc)[:100]))
