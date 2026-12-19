@@ -275,6 +275,10 @@ def _appx_universal_login(slug, username, password, token, provider_config, user
         "Content-Type": "application/x-www-form-urlencoded",
         "User-Agent": "okhttp/4.9.1", "Accept-Encoding": "gzip, deflate",
     }
+    # Yodha's current web player uses the Windows AppX client profile for
+    # its folder-based course tree and video-detail endpoints.
+    if slug == "yodha":
+        headers.update({"Source": "windows", "Device-Type": ""})
     auth = str(token or "").strip().removeprefix("Bearer ").strip()
     uid = str(user_id or "").strip() or "-2"
     if not auth:
@@ -317,6 +321,7 @@ def _appx_universal_login(slug, username, password, token, provider_config, user
         "Client-Service": "Appx", "Auth-Key": "appxapi", "User-ID": uid,
         "Authorization": auth, "User_app_category": "", "Language": "en",
         "Host": parsed.hostname, "User-Agent": "okhttp/4.9.1",
+        **({"Source": "windows", "Device-Type": ""} if slug == "yodha" else {}),
     })
     return _store(ProviderSession(
         slug, "appx_universal", http, uid, auth,
@@ -523,6 +528,8 @@ def batches(session_id: str) -> List[Dict[str, str]]:
         return studio_extended_adapters.batches(row)
     if row.kind == "vidyagram":
         return _vidyagram_catalog(row)
+    if row.kind == "appx_universal" and row.slug == "yodha":
+        return _yodha_folder_extract(row, batch_id, title)
     if row.kind == "appx_universal":
         base = row.extra["base"]
         rows_by_id: Dict[str, Dict[str, Any]] = {}
@@ -645,6 +652,133 @@ def batches(session_id: str) -> List[Dict[str, str]]:
         return [{"id": str(x.get("cp_id") or ""), "name": str(x.get("title") or "Untitled batch")}
                 for x in data if isinstance(x, dict) and x.get("cp_id")]
     return []
+
+
+def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Dict[str, Any]:
+    """Extract Yodha's current folder-based AppX course tree (not legacy subjects)."""
+    base = row.extra["base"]
+    row.http.headers.update({"Source": "windows", "Device-Type": ""})
+    warnings: List[str] = []
+    items: List[Dict[str, Any]] = []
+    seen_urls = set()
+    seen_folders = set()
+    folder_queue = [("-1", "")]
+    folder_count = 0
+    video_count = 0
+    page_size = 20
+
+    # The Yodha website uses the newer course detail endpoint.
+    try:
+        detail_payload = _json(row.http.get(
+            base + "/get/coursenew_by_idv2", params={"id": batch_id}, timeout=25
+        ), "Yodha course detail")
+        detail_rows = _find_array(detail_payload)
+        if detail_rows and isinstance(detail_rows[0], dict):
+            title = str(_appx_value(detail_rows[0], "course_name", "courseName", "name") or title)
+    except Exception as exc:
+        warnings.append("Course detail unavailable: " + str(exc)[:120])
+
+    def add_media(name: str, raw: Any, kind: str, subject: str = "", topic: str = "") -> None:
+        link = _decrypt_appx(raw)
+        if not link or link in seen_urls:
+            return
+        seen_urls.add(link)
+        _item(items, name, link, kind, subject=subject, topic=topic)
+
+    # Root is -1 in the current AppX folder_contentsv3 contract. Paginate each
+    # folder by offset and recurse only through rows explicitly marked FOLDER.
+    while folder_queue and len(items) < MAX_ITEMS and folder_count < 2500:
+        parent_id, parent_name = folder_queue.pop(0)
+        if parent_id in seen_folders:
+            continue
+        seen_folders.add(parent_id)
+        folder_count += 1
+        for start in range(0, 20000, page_size):
+            try:
+                response = row.http.get(
+                    base + "/get/folder_contentsv3",
+                    params={"course_id": batch_id, "parent_id": parent_id,
+                            "windowsapp": "true", "start": str(start)},
+                    timeout=30,
+                )
+                payload = _json(response, "Yodha folder contents")
+            except Exception as exc:
+                if start == 0:
+                    warnings.append("Folder {} could not be read: {}".format(
+                        parent_id[:60], str(exc)[:120]))
+                break
+
+            rows = _find_array(payload)
+            if not rows:
+                break
+            for node in rows:
+                if not isinstance(node, dict):
+                    continue
+                node_id = str(_appx_value(node, "id", "folder_id", "folderId", "video_id", "videoId"))
+                name = str(_appx_value(node, "Title", "title", "name", "topic_name") or "Untitled resource")
+                kind = str(_appx_value(node, "material_type", "materialType", "type")).upper()
+                if kind == "FOLDER":
+                    if node_id and node_id not in seen_folders:
+                        folder_queue.append((node_id, name if not parent_name else parent_name + " / " + name))
+                    continue
+
+                if kind == "VIDEO":
+                    video_count += 1
+                    if not node_id:
+                        continue
+                    try:
+                        video_payload = _json(row.http.get(
+                            base + "/get/fetchVideoDetailsById",
+                            params={"course_id": batch_id, "video_id": node_id,
+                                    "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
+                            timeout=30,
+                        ), "Yodha video details")
+                        detail = video_payload.get("data") or video_payload.get("result") or {}
+                        if isinstance(detail, list):
+                            detail = detail[0] if detail else {}
+                        if not isinstance(detail, dict):
+                            detail = {}
+                        detail_name = str(_appx_value(detail, "Title", "title", "name") or name)
+                        for field in ("download_link", "file_link", "video_url", "embed_url"):
+                            raw = _appx_value(detail, field)
+                            if raw:
+                                add_media(detail_name, raw, "video",
+                                          subject=parent_name, topic=name)
+                        links = _appx_value(detail, "download_links", "downloadLinks")
+                        if isinstance(links, list):
+                            for entry in links:
+                                if isinstance(entry, dict):
+                                    for field in ("path", "backup_url", "backup_url2", "url"):
+                                        raw = _appx_value(entry, field)
+                                        if raw:
+                                            add_media(detail_name, raw, "video",
+                                                      subject=parent_name, topic=name)
+                    except Exception as exc:
+                        warnings.append("Video {} detail failed: {}".format(
+                            node_id[:50], str(exc)[:100]))
+                    continue
+
+                if kind in ("PDF", "DOCUMENT", "FILE", "IMAGE"):
+                    raw_fields = ("download_link", "file_link", "pdf_link", "file_url", "url")
+                    for field in raw_fields:
+                        raw = _appx_value(node, field)
+                        if raw:
+                            add_media(name, raw, "pdf" if kind != "IMAGE" else "image",
+                                      subject=parent_name)
+                            break
+
+            if len(rows) < page_size:
+                break
+            if len(items) >= MAX_ITEMS:
+                break
+
+    if not items:
+        warnings.append(
+            "Yodha folder API returned no playable media. "
+            "folder_count={} video_rows={} root=parent_id:-1. "
+            "Check whether this batch has folder-based content access.".format(folder_count, video_count)
+        )
+    return {"batch": {"id": batch_id, "name": title}, "items": items, "warnings": warnings}
 
 
 def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
