@@ -727,25 +727,14 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     course_candidates.append(value)
         if str(batch_id) not in course_candidates:
             course_candidates.append(str(batch_id))
-        # Yodha's public course catalogue confirms the course ID, but its
-        # AppX tenant may expose subjects only through folder-wise mode.
-        catalog_meta = catalog_item.get("safe_meta") or {}
-        catalog_folder_mode = str(catalog_meta.get("folder_wise_course") or "").strip()
-        subject_modes = (tuple(dict.fromkeys(
-                            [catalog_folder_mode, "", "0", "1"] if catalog_folder_mode
-                            else ["", "0", "1"]
-                         )) if row.slug == "yodha" else
-                         ("",) if config.get("legacy_appx_flow") else ("0", "1", ""))
+        # Match the original txtExtractor AppX subject request exactly:
+        # GET /get/allsubjectfrmlivecourseclass?courseid=<batch_id>.
+        # Do not add start, userid or folder_wise_course here; Yodha returns an
+        # empty data array when probed with those non-original query parameters.
+        subject_modes = ("",) if row.slug == "yodha" or config.get("legacy_appx_flow") else ("0", "1", "")
         for course_candidate in course_candidates:
             for folder_mode in subject_modes:
                 params = {"courseid": course_candidate}
-                # Several AppX implementations require start=-1 even on the
-                # subject endpoint. The older txtExtractor fork uses this form.
-                if row.slug == "yodha":
-                    params["start"] = "-1"
-                    # Yodha's tenant may scope course subjects to the signed-in
-                    # learner, unlike the generic AppX public hierarchy endpoint.
-                    params["userid"] = row.user_id
                 if folder_mode:
                     params["folder_wise_course"] = folder_mode
                 try:
