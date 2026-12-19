@@ -727,7 +727,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     # Some AppX tenants include encrypted media fields in the
                     # folder row itself. Decode these with the same proven AppX
                     # AES-CBC decoder before making another API request.
-                    for field in ("download_link", "file_link", "video_url", "embed_url", "url"):
+                    for field in ("download_link", "downloadLink", "file_link", "fileLink", "video_url", "videoUrl", "video_link", "videoLink", "embed_url", "embedUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "download_url", "downloadUrl", "lesson_url", "encrypted_url", "encryptedUrl", "url", "link"):
                         raw = _appx_value(node, field)
                         if raw:
                             add_media(name, raw, "video", subject=parent_name, topic=name)
@@ -735,7 +735,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     if isinstance(node_links, list):
                         for entry in node_links:
                             if isinstance(entry, dict):
-                                for field in ("path", "backup_url", "backup_url2", "url"):
+                                for field in ("path", "backup_url", "backup_url2", "download_link", "downloadLink", "file_link", "video_url", "videoUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "url", "link"):
                                     raw = _appx_value(entry, field)
                                     if raw:
                                         add_media(name, raw, "video", subject=parent_name, topic=name)
@@ -769,7 +769,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         if not isinstance(detail, dict):
                             detail = {}
                         detail_name = str(_appx_value(detail, "Title", "title", "name") or name)
-                        for field in ("download_link", "file_link", "video_url", "embed_url"):
+                        for field in ("download_link", "downloadLink", "file_link", "fileLink", "video_url", "videoUrl", "video_link", "videoLink", "embed_url", "embedUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "download_url", "downloadUrl", "lesson_url", "encrypted_url", "encryptedUrl", "url", "link"):
                             raw = _appx_value(detail, field)
                             if raw:
                                 add_media(detail_name, raw, "video",
