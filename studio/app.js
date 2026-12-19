@@ -81,7 +81,7 @@ function renderWebProviderOptions(){
 }
 function webProviderFields(){
  const slug=$("#webProvider").value, p=providers.find(x=>x.slug===slug), mode=p?.auth_mode||"login_token";
- const appx=slug==="appx-universal"||slug==="parmar-academy";
+ const appx=slug==="appx-universal"||slug==="parmar-academy"||(p?.adapter==="appx"&&!!p?.base_url);
  $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
  $("#webBaseUrl").placeholder=slug==="moodle"?"https://your-moodle-domain.com":slug==="graphy"?"https://your-graphy-portal.com":slug==="trainercentral"?"https://your-trainercentral-portal.com":slug==="utkarsh"?"https://e-utkarsh.com":"https://institute-api-origin.com";
  $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
@@ -112,12 +112,12 @@ $("#webLogin").onclick=async()=>{
  const cfg=providers.find(x=>x.slug===slug), mode=cfg?.auth_mode||"login_token";
  const needsToken=webTokenOnly.has(slug)||mode==="bearer"||mode==="header";
  const needsCredentials=!needsToken&&mode!=="none";
- const appxLogin=slug==="appx-universal"||slug==="parmar-academy";
+ const appxLogin=slug==="appx-universal"||slug==="parmar-academy"||(cfg?.adapter==="appx"&&!!cfg?.base_url);
  if(needsCredentials&&slug!=="selectionway"&&slug!=="videocrypt"&&slug!=="graphy"&&slug!=="trainercentral"&&((!username&&!(appxLogin&&token))||(!password&&!(appxLogin&&(token||username.includes("*")))))){webStatus("Enter ID*Password or an AppX access token.");return}
  if(needsToken&&!token){webStatus("Paste the provider access token.");return}
  $("#webLogin").disabled=true;webStatus("Connecting securely…");
  try{
-  const base_url=(slug==="appx-universal"||slug==="parmar-academy"||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh")?$("#webBaseUrl").value.trim():"";
+  const base_url=(slug==="appx-universal"||slug==="parmar-academy"||(cfg?.adapter==="appx"&&!!cfg?.base_url)||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh")?$("#webBaseUrl").value.trim():"";
   const user_id=$("#webUserId").value.trim();
   const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token,base_url,user_id});
   webSessionId=d.session_id;$("#webPassword").value="";$("#webToken").value="";
