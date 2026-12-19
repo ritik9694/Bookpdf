@@ -698,8 +698,13 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
             configured_concepts = [x.strip() for x in configured_concepts.split(",") if x.strip()]
         if not configured_concepts:
             configured_concepts = (["4"] if row.slug == "mission-institute" else
+                                   ["", "1", "4"] if row.slug == "yodha" else
                                    ["1", "4"] if row.slug == "appx-universal" else ["1"])
-        fallback_concepts = list(dict.fromkeys(str(x) for x in configured_concepts if str(x)))
+        # Some AppX tenants use an empty conceptid (rather than a fixed numeric
+        # concept) for the v3 content endpoint. Preserve that empty sentinel for Yodha.
+        fallback_concepts = list(dict.fromkeys(
+            str(x) for x in configured_concepts if str(x) or row.slug == "yodha"
+        ))
 
         subjects_by_id: Dict[str, Dict[str, Any]] = {}
         subject_errors = []
@@ -721,6 +726,10 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         for course_candidate in course_candidates:
             for folder_mode in subject_modes:
                 params = {"courseid": course_candidate}
+                # Several AppX implementations require start=-1 even on the
+                # subject endpoint. The older txtExtractor fork uses this form.
+                if row.slug == "yodha":
+                    params["start"] = "-1"
                 if folder_mode:
                     params["folder_wise_course"] = folder_mode
                 try:
@@ -732,8 +741,9 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     # user records, emails, phone numbers or raw API response bodies.
                     data_value = payload.get("data")
                     subject_shapes.append(
-                        "courseid={} HTTP {} keys={} data_type={} data_count={}".format(
-                            str(course_candidate)[:80], response.status_code,
+                        "courseid={} folder_wise_course={} start={} HTTP {} keys={} data_type={} data_count={}".format(
+                            str(course_candidate)[:80], folder_mode or "(omitted)",
+                            params.get("start", "(omitted)"), response.status_code,
                             ",".join(sorted(str(k) for k in payload.keys())[:12]) or "-",
                             type(data_value).__name__,
                             len(data_value) if isinstance(data_value, (list, dict)) else "-"
@@ -753,9 +763,9 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 break
         subjects = list(subjects_by_id.values())
         if not subjects:
-            detail = subject_errors[-1] if subject_errors else (
-                subject_shapes[-1] if subject_shapes else "No response metadata was available."
-            )
+            detail = (" | ".join(subject_shapes[-6:]) if subject_shapes else
+                      subject_errors[-1] if subject_errors else
+                      "No response metadata was available.")
             catalog_detail = ""
             if catalog_item:
                 catalog_detail = " Batch catalogue keys={} ID fields={}".format(
@@ -776,6 +786,8 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                            ("",) if config.get("legacy_appx_flow") else ("0", "1", ""))
             for folder_mode in topic_modes:
                 topic_params = {"courseid": batch_id, "subjectid": sid}
+                if row.slug == "yodha":
+                    topic_params["start"] = "-1"
                 if folder_mode:
                     topic_params["folder_wise_course"] = folder_mode
                 try:
