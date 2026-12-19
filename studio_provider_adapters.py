@@ -275,6 +275,10 @@ def _appx_universal_login(slug, username, password, token, provider_config, user
         "Content-Type": "application/x-www-form-urlencoded",
         "User-Agent": "okhttp/4.9.1", "Accept-Encoding": "gzip, deflate",
     }
+    # Yodha's current web player uses the Windows AppX client profile for
+    # its folder-based course tree and video-detail endpoints.
+    if slug == "yodha":
+        headers.update({"Source": "windows", "Device-Type": ""})
     auth = str(token or "").strip().removeprefix("Bearer ").strip()
     uid = str(user_id or "").strip() or "-2"
     if not auth:
@@ -289,13 +293,13 @@ def _appx_universal_login(slug, username, password, token, provider_config, user
                 response = http.post(base + path, data={"email": identity, "password": secret},
                                      headers=headers, timeout=(8, 25))
                 payload = _json(response, "AppX login")
-                data = payload.get("data") or payload.get("result") or payload
-                if not isinstance(data, dict):
-                    raise ValueError("Login response did not contain an account object.")
-                candidate_uid = (data.get("userid") or data.get("user_id") or
-                                 data.get("userId") or data.get("id") or "")
-                candidate_auth = (data.get("token") or data.get("auth_token") or
-                                  data.get("access_token") or data.get("authToken") or "")
+                # AppX hosts normally return data.userid + data.token, but some
+                # institutes wrap these under user/profile/result objects. Search
+                # the full decoded response instead of assuming one fixed envelope.
+                candidate_uid = _find_user_id(payload)
+                candidate_auth = _find_token(payload)
+                if not candidate_uid and isinstance(payload.get("data"), dict):
+                    candidate_uid = _find_user_id(payload.get("data"), True)
                 if candidate_uid and candidate_auth:
                     uid, auth = str(candidate_uid), str(candidate_auth)
                     break
@@ -316,7 +320,8 @@ def _appx_universal_login(slug, username, password, token, provider_config, user
     http.headers.update({
         "Client-Service": "Appx", "Auth-Key": "appxapi", "User-ID": uid,
         "Authorization": auth, "User_app_category": "", "Language": "en",
-        "User-Agent": "okhttp/4.9.1",
+        "Host": parsed.hostname, "User-Agent": "okhttp/4.9.1",
+        **({"Source": "windows", "Device-Type": ""} if slug == "yodha" else {}),
     })
     return _store(ProviderSession(
         slug, "appx_universal", http, uid, auth,
@@ -527,33 +532,80 @@ def batches(session_id: str) -> List[Dict[str, str]]:
         base = row.extra["base"]
         rows_by_id: Dict[str, Dict[str, Any]] = {}
         errors = []
-        # Probe both catalog endpoints and both folder modes; merge by course ID.
-        for path in ("/get/mycoursev2", "/get/mycourse"):
-            for folder_mode in ("0", "1", ""):
-                params = {"userid": row.user_id}
-                if folder_mode:
-                    params["folder_wise_course"] = folder_mode
-                try:
-                    payload = _json(row.http.get(base + path, params=params, timeout=25),
-                                    "AppX batch list")
-                    for item in _find_array(payload):
-                        if not isinstance(item, dict):
-                            continue
-                        ident = str(item.get("id") or item.get("courseid") or
-                                    item.get("course_id") or item.get("courseId") or "")
-                        if ident:
-                            rows_by_id.setdefault(ident, item)
-                except Exception as exc:
-                    errors.append(str(exc)[:100])
+
+        def collect(payload):
+            for item in _find_array(payload):
+                if not isinstance(item, dict):
+                    continue
+                ident = str(item.get("id") or item.get("courseid") or
+                            item.get("course_id") or item.get("courseId") or "")
+                if ident:
+                    rows_by_id.setdefault(ident, item)
+        
+
+        # Fast path: the normal AppX v2 catalog with folder_wise_course=0.
+        # Older code always made six serial requests even after finding batches,
+        # leaving the UI waiting on slow/unsupported fallback endpoints.
+        if (row.extra.get("provider_config", {}).get("legacy_appx_flow")):
+            # Match the original txtExtractor generic AppX handler: /get/mycourse?userid=...
+            probes = [
+                ("/get/mycourse", {"userid": row.user_id}),
+                ("/get/mycoursev2", {"userid": row.user_id}),
+            ]
+        else:
+            probes = [
+                ("/get/mycoursev2", {"userid": row.user_id, "folder_wise_course": "0"}),
+                ("/get/mycoursev2", {"userid": row.user_id, "folder_wise_course": "1"}),
+                ("/get/mycoursev2", {"userid": row.user_id}),
+                ("/get/mycourse", {"userid": row.user_id, "folder_wise_course": "0"}),
+                ("/get/mycourse", {"userid": row.user_id, "folder_wise_course": "1"}),
+                ("/get/mycourse", {"userid": row.user_id}),
+            ]
+        for index, (path, params) in enumerate(probes):
+            try:
+                payload = _json(row.http.get(base + path, params=params, timeout=(5, 12)),
+                                "AppX batch list")
+                collect(payload)
+                if rows_by_id:
+                    # Keep the first valid catalogue. Only try legacy variants
+                    # when the preferred response is empty; this avoids slow
+                    # sequential probes on the common working AppX endpoint.
+                    break
+            except Exception as exc:
+                errors.append(str(exc)[:100])
         if not rows_by_id:
             detail = errors[-1] if errors else "empty catalog"
             raise ValueError("AppX host returned no batches from mycoursev2/mycourse: " + detail)
-        return [
-            {"id": ident,
-             "name": str(item.get("course_name") or item.get("courseName") or
-                         item.get("batch_name") or item.get("batchName") or item.get("name") or "Untitled batch")}
-            for ident, item in rows_by_id.items()
-        ]
+        # Keep a minimal in-memory catalogue snapshot so extraction can distinguish
+        # the displayed batch ID from a provider's alternate course identifier.
+        row.extra["appx_catalog_items"] = {}
+        result = []
+        for ident, item in rows_by_id.items():
+            name = str(item.get("course_name") or item.get("courseName") or
+                       item.get("batch_name") or item.get("batchName") or item.get("name") or "Untitled batch")
+            id_fields = {}
+            for key, value in item.items():
+                key_norm = str(key).lower().replace("-", "_")
+                if (key_norm in ("id", "courseid", "course_id", "courseid_enc",
+                                 "course_id_enc", "batchid", "batch_id", "productid",
+                                 "product_id") or
+                    ("course" in key_norm and "id" in key_norm)):
+                    if isinstance(value, (str, int)) and str(value).strip():
+                        id_fields[str(key)] = str(value)[:120]
+            safe_meta = {}
+            for meta_key in ("folder_wise_course", "course_type", "courseType",
+                             "is_combo", "combo_slug", "course_slug",
+                             "parent_course_id", "parent_courseid",
+                             "enable_download", "enable_drip", "expiry_mode"):
+                value = item.get(meta_key)
+                if isinstance(value, (str, int, float, bool)) and str(value).strip():
+                    safe_meta[meta_key] = str(value)[:120]
+            row.extra["appx_catalog_items"][ident] = {
+                "name": name, "keys": sorted(str(k) for k in item.keys())[:60],
+                "id_fields": id_fields, "safe_meta": safe_meta,
+            }
+            result.append({"id": ident, "name": name})
+        return result
     if row.kind in ("classx", "appx", "samyak"):
         base = row.extra["base"]
         path = "get/mycourseweb" if row.kind == "samyak" else "get/mycourse"
@@ -600,6 +652,182 @@ def batches(session_id: str) -> List[Dict[str, str]]:
     return []
 
 
+def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Dict[str, Any]:
+    """Extract Yodha's current folder-based AppX course tree (not legacy subjects)."""
+    base = row.extra["base"]
+    row.http.headers.update({"Source": "windows", "Device-Type": ""})
+    warnings: List[str] = []
+    items: List[Dict[str, Any]] = []
+    seen_urls = set()
+    seen_folders = set()
+    folder_queue = [("-1", "")]
+    folder_count = 0
+    video_count = 0
+    page_size = 20
+
+    # The Yodha website uses the newer course detail endpoint.
+    try:
+        detail_payload = _json(row.http.get(
+            base + "/get/coursenew_by_idv2", params={"id": batch_id}, timeout=25
+        ), "Yodha course detail")
+        detail_rows = _find_array(detail_payload)
+        if detail_rows and isinstance(detail_rows[0], dict):
+            title = str(_appx_value(detail_rows[0], "course_name", "courseName", "name") or title)
+    except Exception as exc:
+        warnings.append("Course detail unavailable: " + str(exc)[:120])
+
+    def add_media(name: str, raw: Any, kind: str, subject: str = "", topic: str = "",
+                   faculty: str = "", sequence: int = 0) -> None:
+        link = _decrypt_appx(raw)
+        if not link or link in seen_urls:
+            return
+        seen_urls.add(link)
+        _item(items, name, link, kind, subject=subject, topic=topic,
+              faculty=faculty, sequence=sequence)
+
+    detail_rate_limited = False
+    detail_lookup_count = 0
+    max_detail_lookups = 8
+    # Root is -1 in the current AppX folder_contentsv3 contract. Paginate each
+    # folder by offset and recurse only through rows explicitly marked FOLDER.
+    while folder_queue and len(items) < MAX_ITEMS and folder_count < 2500:
+        parent_id, parent_name = folder_queue.pop(0)
+        if parent_id in seen_folders:
+            continue
+        seen_folders.add(parent_id)
+        folder_count += 1
+        for start in range(0, 20000, page_size):
+            try:
+                response = row.http.get(
+                    base + "/get/folder_contentsv3",
+                    params={"course_id": batch_id, "parent_id": parent_id,
+                            "windowsapp": "true", "start": str(start)},
+                    timeout=30,
+                )
+                payload = _json(response, "Yodha folder contents")
+            except Exception as exc:
+                if start == 0:
+                    warnings.append("Folder {} could not be read: {}".format(
+                        parent_id[:60], str(exc)[:120]))
+                break
+
+            rows = _find_array(payload)
+            if not rows:
+                break
+            for node in rows:
+                if not isinstance(node, dict):
+                    continue
+                node_id = str(_appx_value(node, "id", "folder_id", "folderId", "video_id", "videoId"))
+                name = str(_appx_value(node, "Title", "title", "name", "topic_name") or "Untitled resource")
+                kind = str(_appx_value(node, "material_type", "materialType", "type")).upper()
+                faculty_value = _appx_value(node, "faculty_name", "facultyName", "teacher_name",
+                                            "teacherName", "instructor_name", "instructorName",
+                                            "faculty", "teacher", "instructor")
+                if isinstance(faculty_value, dict):
+                    faculty_value = _appx_value(faculty_value, "name", "full_name", "title")
+                faculty = str(faculty_value or "").strip()
+                if kind == "FOLDER":
+                    if node_id and node_id not in seen_folders:
+                        folder_queue.append((node_id, name if not parent_name else parent_name + " / " + name))
+                    continue
+
+                if kind == "VIDEO":
+                    video_count += 1
+                    sequence = video_count
+                    if not node_id:
+                        continue
+                    # Some AppX tenants include encrypted media fields in the
+                    # folder row itself. Decode these with the same proven AppX
+                    # AES-CBC decoder before making another API request.
+                    before_node_links = len(items)
+                    for field in ("download_link", "downloadLink", "file_link", "fileLink", "video_url", "videoUrl", "video_link", "videoLink", "embed_url", "embedUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "download_url", "downloadUrl", "lesson_url", "encrypted_url", "encryptedUrl", "url", "link"):
+                        raw = _appx_value(node, field)
+                        if raw:
+                            add_media(name, raw, "video", subject=parent_name, topic=name, faculty=faculty, sequence=sequence)
+                    node_links = _appx_value(node, "download_links", "downloadLinks")
+                    if isinstance(node_links, list):
+                        for entry in node_links:
+                            if isinstance(entry, dict):
+                                for field in ("path", "backup_url", "backup_url2", "download_link", "downloadLink", "file_link", "video_url", "videoUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "url", "link"):
+                                    raw = _appx_value(entry, field)
+                                    if raw:
+                                        add_media(name, raw, "video", subject=parent_name, topic=name, faculty=faculty, sequence=sequence)
+
+                    # Folder rows often already carry the decrypted media URL.
+                    # Do not make a redundant detail request when we have it.
+                    if len(items) > before_node_links:
+                        continue
+                    # Once AppX starts rate-limiting detail lookups, stop probing
+                    # every remaining video. A 429 is a provider throttle, not a
+                    # reason to spend minutes retrying the same endpoint.
+                    if detail_rate_limited:
+                        continue
+                    if detail_lookup_count >= max_detail_lookups:
+                        if not any("detail lookup limit" in warning.lower() for warning in warnings):
+                            warnings.append("Stopped after 8 Yodha video-detail lookups to avoid provider throttling; remaining folder rows were scanned for direct URLs.")
+                        continue
+                    try:
+                        detail_lookup_count += 1
+                        video_response = row.http.get(
+                            base + "/get/fetchVideoDetailsById",
+                            params={"course_id": batch_id, "video_id": node_id,
+                                    "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
+                            timeout=12,
+                        )
+                        if video_response.status_code == 429:
+                            detail_rate_limited = True
+                            warnings.append("Yodha video detail API rate-limited this session (HTTP 429); skipped remaining detail lookups and kept folder-row URLs.")
+                            continue
+                        video_payload = _json(video_response, "Yodha video details")
+                        detail = video_payload.get("data") or video_payload.get("result") or {}
+                        if isinstance(detail, list):
+                            detail = detail[0] if detail else {}
+                        if not isinstance(detail, dict):
+                            detail = {}
+                        detail_name = str(_appx_value(detail, "Title", "title", "name") or name)
+                        for field in ("download_link", "downloadLink", "file_link", "fileLink", "video_url", "videoUrl", "video_link", "videoLink", "embed_url", "embedUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "download_url", "downloadUrl", "lesson_url", "encrypted_url", "encryptedUrl", "url", "link"):
+                            raw = _appx_value(detail, field)
+                            if raw:
+                                add_media(detail_name, raw, "video",
+                                          subject=parent_name, topic=name, faculty=faculty, sequence=sequence)
+                        links = _appx_value(detail, "download_links", "downloadLinks")
+                        if isinstance(links, list):
+                            for entry in links:
+                                if isinstance(entry, dict):
+                                    for field in ("path", "backup_url", "backup_url2", "url"):
+                                        raw = _appx_value(entry, field)
+                                        if raw:
+                                            add_media(detail_name, raw, "video",
+                                                      subject=parent_name, topic=name,
+                                                      faculty=faculty, sequence=sequence)
+                    except Exception as exc:
+                        warnings.append("Video {} detail failed: {}".format(
+                            node_id[:50], str(exc)[:100]))
+                    continue
+
+                if kind in ("PDF", "DOCUMENT", "FILE", "IMAGE"):
+                    raw_fields = ("download_link", "file_link", "pdf_link", "file_url", "url")
+                    for field in raw_fields:
+                        raw = _appx_value(node, field)
+                        if raw:
+                            add_media(name, raw, "pdf" if kind != "IMAGE" else "image",
+                                      subject=parent_name, faculty=faculty, sequence=video_count)
+                            break
+
+            if len(rows) < page_size:
+                break
+            if len(items) >= MAX_ITEMS:
+                break
+
+    if not items:
+        warnings.append(
+            "Yodha folder API returned no playable media. "
+            "folder_count={} video_rows={} root=parent_id:-1. "
+            "Check whether this batch has folder-based content access.".format(folder_count, video_count)
+        )
+    return {"batch": {"id": batch_id, "name": title}, "items": items, "warnings": warnings}
+
+
 def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
     row = _get(session_id)
     if row.kind == "videocrypt":
@@ -640,50 +868,109 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         _vidyagram_walk(row, payload, items, {batch_id} if batch_id != "VG-EBOOKS-PACK" else set())
         if not items:
             warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
+    if row.kind == "appx_universal" and row.slug == "yodha":
+        # Run the current folder-tree extractor first, then also run the original
+        # txtExtractor AppX subject/topic/concept pipeline as a compatibility
+        # fallback. Some Yodha batches expose content through only one of these.
+        folder_result = _yodha_folder_extract(row, batch_id, title)
+        items.extend(folder_result.get("items") or [])
+        warnings.extend(folder_result.get("warnings") or [])
+        title = (folder_result.get("batch") or {}).get("name") or title
     if row.kind == "appx_universal":
         base = row.extra["base"]
-        try:
-            detail = _json(row.http.get(base + "/get/course_by_id",
-                                        params={"id": batch_id}, timeout=25),
-                           "Batch detail").get("data") or []
-            if isinstance(detail, list) and detail:
-                title = str(detail[0].get("course_name") or detail[0].get("courseName") or
-                             detail[0].get("name") or title)
-        except Exception as exc:
-            warnings.append("Batch detail unavailable: " + str(exc)[:120])
-
         config = row.extra.get("provider_config") or {}
+        if not config.get("skip_course_detail"):
+            try:
+                detail = _json(row.http.get(base + "/get/course_by_id",
+                                            params={"id": batch_id}, timeout=25),
+                               "Batch detail").get("data") or []
+                if isinstance(detail, list) and detail:
+                    title = str(detail[0].get("course_name") or detail[0].get("courseName") or
+                                 detail[0].get("name") or title)
+            except Exception as exc:
+                warnings.append("Batch detail unavailable: " + str(exc)[:120])
+
         configured_concepts = config.get("concept_ids") or []
         if isinstance(configured_concepts, str):
             configured_concepts = [x.strip() for x in configured_concepts.split(",") if x.strip()]
         if not configured_concepts:
             configured_concepts = (["4"] if row.slug == "mission-institute" else
+                                   ["", "1", "4"] if row.slug == "yodha" else
                                    ["1", "4"] if row.slug == "appx-universal" else ["1"])
-        fallback_concepts = list(dict.fromkeys(str(x) for x in configured_concepts if str(x)))
+        # Some AppX tenants use an empty conceptid (rather than a fixed numeric
+        # concept) for the v3 content endpoint. Preserve that empty sentinel for Yodha.
+        fallback_concepts = list(dict.fromkeys(
+            str(x) for x in configured_concepts if str(x) or row.slug == "yodha"
+        ))
 
         subjects_by_id: Dict[str, Dict[str, Any]] = {}
         subject_errors = []
-        for folder_mode in ("0", "1", ""):
-            params = {"courseid": batch_id}
-            if folder_mode:
-                params["folder_wise_course"] = folder_mode
-            try:
-                payload = _json(row.http.get(base + "/get/allsubjectfrmlivecourseclass",
-                                             params=params, timeout=25), "Subject list")
-                for subject in _find_array(payload):
-                    if not isinstance(subject, dict):
-                        continue
-                    ident = str(_appx_value(subject, "subjectid", "subject_id", "subjectId", "id"))
-                    if ident:
-                        subjects_by_id.setdefault(ident, subject)
-            except Exception as exc:
-                subject_errors.append(str(exc)[:100])
+        subject_shapes = []
+        catalog_item = (row.extra.get("appx_catalog_items") or {}).get(str(batch_id), {})
+        catalog_meta = catalog_item.get("safe_meta") or {}
+        id_fields = catalog_item.get("id_fields") or {}
+        course_candidates = []
+        for key in ("courseid", "course_id", "courseId", "courseid_enc",
+                    "course_id_enc", "batchid", "batch_id", "productid", "product_id", "id"):
+            for actual_key, value in id_fields.items():
+                if actual_key.lower() == key.lower() and value not in course_candidates:
+                    course_candidates.append(value)
+        if str(batch_id) not in course_candidates:
+            course_candidates.append(str(batch_id))
+        # Match the original txtExtractor AppX subject request exactly:
+        # GET /get/allsubjectfrmlivecourseclass?courseid=<batch_id>.
+        # Do not add start, userid or folder_wise_course here; Yodha returns an
+        # empty data array when probed with those non-original query parameters.
+        subject_modes = ("",) if row.slug == "yodha" or config.get("legacy_appx_flow") else ("0", "1", "")
+        for course_candidate in course_candidates:
+            for folder_mode in subject_modes:
+                params = {"courseid": course_candidate}
+                if folder_mode:
+                    params["folder_wise_course"] = folder_mode
+                try:
+                    response = row.http.get(base + "/get/allsubjectfrmlivecourseclass",
+                                            params=params, timeout=25)
+                    payload = _json(response, "Subject list")
+                    found_rows = _find_array(payload)
+                    # Keep only structural metadata in diagnostics; never log tokens,
+                    # user records, emails, phone numbers or raw API response bodies.
+                    data_value = payload.get("data")
+                    subject_shapes.append(
+                        "courseid={} folder_wise_course={} start={} HTTP {} keys={} data_type={} data_count={}".format(
+                            str(course_candidate)[:80], folder_mode or "(omitted)",
+                            params.get("start", "(omitted)"), response.status_code,
+                            ",".join(sorted(str(k) for k in payload.keys())[:12]) or "-",
+                            type(data_value).__name__,
+                            len(data_value) if isinstance(data_value, (list, dict)) else "-"
+                        )
+                    )
+                    for subject in found_rows:
+                        if not isinstance(subject, dict):
+                            continue
+                        ident = str(_appx_value(subject, "subjectid", "subject_id", "subjectId", "id"))
+                        if ident:
+                            subjects_by_id.setdefault(ident, subject)
+                    if subjects_by_id:
+                        break
+                except Exception as exc:
+                    subject_errors.append(str(exc)[:140])
+            if subjects_by_id:
+                break
         subjects = list(subjects_by_id.values())
         if not subjects:
-            warnings.append("No subjects returned by this AppX host." +
-                            ((" " + subject_errors[-1]) if subject_errors else ""))
+            detail = (" | ".join(subject_shapes[-6:]) if subject_shapes else
+                      subject_errors[-1] if subject_errors else
+                      "No response metadata was available.")
+            catalog_detail = ""
+            if catalog_item:
+                catalog_detail = " Batch catalogue keys={} ID fields={} safe_meta={}".format(
+                    ",".join(catalog_item.get("keys") or [])[:500],
+                    json.dumps(id_fields, ensure_ascii=True)[:500],
+                    json.dumps(catalog_meta, ensure_ascii=True)[:300]
+                )
+            warnings.append("No subjects returned by this AppX host. " + detail + catalog_detail)
 
-        seen_urls = set()
+        seen_urls = {str(x.get("url")) for x in items if isinstance(x, dict) and x.get("url")}
         decode_failures = 0
         for sub in subjects:
             sid = str(_appx_value(sub, "subjectid", "subject_id", "subjectId", "id"))
@@ -691,8 +978,12 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 continue
             topics_by_id: Dict[str, Dict[str, Any]] = {}
             topic_errors = []
-            for folder_mode in ("0", "1", ""):
+            topic_modes = (("", "0", "1") if row.slug == "yodha" else
+                           ("",) if config.get("legacy_appx_flow") else ("0", "1", ""))
+            for folder_mode in topic_modes:
                 topic_params = {"courseid": batch_id, "subjectid": sid}
+                if row.slug == "yodha":
+                    topic_params["start"] = "-1"
                 if folder_mode:
                     topic_params["folder_wise_course"] = folder_mode
                 try:
@@ -742,8 +1033,10 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
 
                 content_by_signature: Dict[str, Dict[str, Any]] = {}
                 content_errors = []
+                content_modes = (("", "0", "1") if row.slug == "yodha" else
+                                 ("",) if config.get("legacy_appx_flow") else ("0", "1", ""))
                 for cid in concept_ids:
-                    for folder_mode in ("0", "1", ""):
+                    for folder_mode in content_modes:
                         mode_params = {
                             "courseid": batch_id, "subjectid": sid, "topicid": tid,
                             "conceptid": cid, "start": "-1",
@@ -976,15 +1269,48 @@ def _find_array(value: Any) -> list:
     return []
 
 
+def _find_user_id(value: Any, in_user_object: bool = False) -> str:
+    """Find the AppX account ID across nested response variants."""
+    if isinstance(value, list):
+        for child in value:
+            found = _find_user_id(child, in_user_object)
+            if found:
+                return found
+    elif isinstance(value, dict):
+        for key in ("userid", "user_id", "userId", "userID", "user-id"):
+            candidate = value.get(key)
+            if candidate not in (None, ""):
+                return str(candidate)
+        if in_user_object:
+            candidate = value.get("id") or value.get("_id")
+            if candidate not in (None, ""):
+                return str(candidate)
+        for key, child in value.items():
+            if isinstance(child, (dict, list)):
+                found = _find_user_id(child, in_user_object or str(key).lower() in
+                                      ("user", "users", "profile", "account", "customer"))
+                if found:
+                    return found
+    return ""
+
+
 def _find_token(value: Any) -> str:
-    if isinstance(value, dict):
-        for key in ("access_token", "accessToken", "token", "authToken", "auth_token", "jwt", "jwtToken"):
-            if value.get(key):
-                return str(value[key])
-        for child in value.values():
+    # AppX gateways may wrap login data in a list (e.g. data: [{...}]).
+    if isinstance(value, list):
+        for child in value:
             found = _find_token(child)
             if found:
                 return found
+    elif isinstance(value, dict):
+        for key in ("access_token", "accessToken", "token", "authToken", "auth_token", "jwt", "jwtToken"):
+            candidate = value.get(key)
+            if candidate not in (None, "") and not isinstance(candidate, (dict, list)):
+                return str(candidate)
+        for child in value.values():
+            if isinstance(child, (dict, list)):
+                found = _find_token(child)
+                if found:
+                    return found
     return ""
 
 

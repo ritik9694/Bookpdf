@@ -6,18 +6,59 @@ function update(){const tgCount=$("#tgQueueCount");if(tgCount)tgCount.textConten
  $("#total").textContent=items.length;$("#videos").textContent=v;$("#pdfs").textContent=p;$("#others").textContent=items.length-v-p;$("#count").textContent=items.length+" ITEMS";
  const f=$("#filter").value,q=$("#search").value.toLowerCase(),a=items.map((x,i)=>({...x,i})).filter(x=>(f==="all"||x.type===f)&&(x.name+" "+x.url).toLowerCase().includes(q));
  $("#shown").textContent=a.length+" shown / "+items.length+" total";
- $("#rows").innerHTML=a.length?a.map(x=>'<tr><td>'+esc(x.name)+'</td><td><span class="chip '+esc(x.type)+'">'+esc(x.type.toUpperCase())+'</span></td><td class="url" title="'+esc(x.url)+'">'+esc(x.url)+'</td><td><button class="del" data-del="'+x.i+'">×</button></td></tr>').join(""):'<tr><td colspan="4" class="empty">No matching resources</td></tr>'}
+ $("#rows").innerHTML=a.length?a.map(x=>'<tr><td>'+esc(x.name)+'</td><td><span class="chip '+esc(x.type)+'">'+esc(x.type.toUpperCase())+'</span></td><td class="url" title="'+esc(x.url)+'"><a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.url)+'</a></td><td>'+(x.type==="video"?'<button class="preview" data-play="'+x.i+'">▶ Play</button> ':'')+'<button class="del" data-del="'+x.i+'">×</button></td></tr>').join(""):'<tr><td colspan="4" class="empty">No matching resources</td></tr>'}
 function parse(){let n=0;$("#source").value.split(/\r?\n/).forEach(line=>{line=line.trim();if(!line)return;const m=line.match(/^(.*?)\s*[:|]\s*(https?:\/\/\S+)$/i),u=m?m[2]:(line.match(/https?:\/\/\S+/i)||[])[0];if(!u)return;items.push({name:m?m[1].trim():(u.split("/").pop().split("?")[0]||"Resource "+(items.length+1)),url:u,type:typ(u)});n++});$("#source").value="";update();alert(n+" link(s) parsed")}
-function view(v){$$(".view").forEach(x=>x.classList.toggle("active",x.id===v));$("nav button").forEach(x=>x.classList.toggle("active",x.dataset.view===v));$("#title").textContent=({overview:"Overview",batch:"Batch Extractor",telegram:"Telegram Bot",cipher:"Cipher Lab",providers:"Provider Adapters",export:"Export & Commands"})[v];$("#side").classList.remove("open")}
+function view(v){Array.from(document.querySelectorAll(".view")).forEach(x=>x.classList.toggle("active",x.id===v));Array.from(document.querySelectorAll("nav button")).forEach(x=>x.classList.toggle("active",x.dataset.view===v));$("#title").textContent=({overview:"Overview",batch:"Batch Extractor",telegram:"Telegram Bot",cipher:"Cipher Lab",providers:"Provider Adapters",export:"Export & Commands"})[v];$("#side").classList.remove("open")}
 $$("nav button").forEach(b=>b.onclick=()=>view(b.dataset.view));$$("[data-go]").forEach(b=>b.onclick=()=>view(b.dataset.go));$("#menu").onclick=()=>$("#side").classList.toggle("open");
 $("#parse").onclick=parse;$("#clearSource").onclick=()=>$("#source").value="";$("#filter").onchange=update;$("#search").oninput=update;
-$("#rows").onclick=e=>{const b=e.target.closest("[data-del]");if(b){items.splice(+b.dataset.del,1);update()}};
+let activeHls=null;
+function closePlayer(){if(activeHls){activeHls.destroy();activeHls=null}const v=$("#mediaPlayer");if(v){v.pause();v.removeAttribute("src");v.load()}$("#playerModal").hidden=true;$("#playerStatus").textContent=""}
+function playItem(index){const item=items[index];if(!item||item.type!=="video")return;const modal=$("#playerModal"),video=$("#mediaPlayer"),status=$("#playerStatus");closePlayer();modal.hidden=false;$("#playerTitle").textContent=item.name||"Video preview";status.textContent="Loading stream…";const url=item.url;
+if(/\.m3u8(?:\?|$)/i.test(url)){if(window.Hls&&Hls.isSupported()){activeHls=new Hls({enableWorker:true});activeHls.loadSource(url);activeHls.attachMedia(video);activeHls.on(Hls.Events.MANIFEST_PARSED,()=>{status.textContent="Stream ready";video.play().catch(()=>{status.textContent="Stream ready · press Play"})});activeHls.on(Hls.Events.ERROR,(_,d)=>{if(d.fatal)status.textContent="Playback failed: "+(d.details||d.type)+" · CDN CORS/token restrictions may block browser playback."})}else if(video.canPlayType("application/vnd.apple.mpegurl")){video.src=url;video.addEventListener("loadedmetadata",()=>{status.textContent="Stream ready";video.play().catch(()=>{status.textContent="Stream ready · press Play"})},{once:true});video.addEventListener("error",()=>{status.textContent="Playback failed · check signed URL or provider access."},{once:true})}else status.textContent="This browser does not support HLS playback."}else{video.src=url;video.addEventListener("canplay",()=>{status.textContent="Ready";video.play().catch(()=>{status.textContent="Ready · press Play"})},{once:true});video.addEventListener("error",()=>{status.textContent="Playback failed · check URL/access."},{once:true})}}
+$("#playerClose").onclick=closePlayer;$("#playerModal").addEventListener("click",e=>{if(e.target===$("#playerModal"))closePlayer()});
+$("#rows").onclick=e=>{const p=e.target.closest("[data-play]");if(p){playItem(Number(p.dataset.play));return}const b=e.target.closest("[data-del]");if(b){items.splice(+b.dataset.del,1);update()}};
 $("#clearBatch").onclick=()=>{if(confirm("Clear all batch items?")){items=[];update()}};
 $("#sample").onclick=()=>{items=[{name:"Sample lecture",url:"https://cdn.example.com/lesson/master.m3u8",type:"video"},{name:"Class notes",url:"https://cdn.example.com/notes.pdf",type:"pdf"}];$("#batchName").value="Studio Demo Batch";$("#batchId").value="DEMO-001";update();view("batch")};
-$("#import").onclick=()=>$("#file").click();$("#file").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text()),a=Array.isArray(d)?d:(d.items||[]);items=a.map((x,i)=>{const u=x.url||x.link||x.download_link||"";return{name:x.name||x.title||"Resource "+(i+1),url:u,type:x.type||typ(u),headers:x.headers||undefined,mime_type:x.mime_type||undefined}}).filter(x=>x.url);if(d.batch){$("#batchName").value=d.batch.name||"Imported Batch";$("#batchId").value=d.batch.id||"";$("#description").value=d.batch.description||""}update();alert("Imported "+items.length+" items")}catch(err){alert("Invalid JSON: "+err.message)}e.target.value=""};
+$("#import").onclick=()=>$("#file").click();$("#file").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text()),a=Array.isArray(d)?d:(d.items||[]);items=a.map((x,i)=>{const u=x.url||x.link||x.download_link||"";return{name:x.name||x.title||"Resource "+(i+1),url:u,type:x.type||typ(u),subject:x.subject||"",topic:x.topic||"",faculty:x.faculty||x.teacher||x.instructor||"",sequence:x.sequence||x.order||i+1}}).filter(x=>x.url);if(d.batch){$("#batchName").value=d.batch.name||"Imported Batch";$("#batchId").value=d.batch.id||"";$("#description").value=d.batch.description||""}update();alert("Imported "+items.length+" items")}catch(err){alert("Invalid JSON: "+err.message)}e.target.value=""};
 function manifest(){return{schemaVersion:1,batch:{name:$("#batchName").value,id:$("#batchId").value,description:$("#description").value},items,total:items.length,generatedAt:new Date().toISOString()}}
-function save(name,data,type){const a=document.createElement("a"),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
-$("#json").onclick=()=>save("batch-manifest.json",JSON.stringify(manifest(),null,2),"application/json");$("#txt").onclick=()=>save("batch-links.txt",items.map(x=>x.name+":"+x.url).join("\n"),"text/plain");
+function save(name,data,type){const blob=new Blob([data],{type}),u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download=name;a.style.display="none";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)}
+function safeFileName(value){return String(value||"batch").normalize("NFKD").replace(/[^a-zA-Z0-9._-]+/g,"-").replace(/^-+|-+$/g,"").slice(0,80)||"batch"}
+function downloadJson(){const m=manifest();save(safeFileName(m.batch.name)+"-manifest.json",JSON.stringify(m,null,2),"application/json;charset=utf-8")}
+function downloadTxt(){save(safeFileName($("#batchName").value)+"-links.txt",txtExport(),"text/plain;charset=utf-8")}
+$("#batchJson").onclick=downloadJson;$("#batchTxt").onclick=downloadTxt;
+$("#json").onclick=downloadJson;
+function qualityOf(url){const m=String(url||"").match(/\/(240|360|480|720|1080)p\//i);return m?Number(m[1]):0}
+function exportItems(){
+ const mode=$("#txtQuality")?.value||"best", sorted=items.map((x,i)=>({...x,_order:Number(x.sequence)||i+1})).sort((a,b)=>a._order-b._order);
+ if(mode==="all")return sorted;
+ const chosen=new Map();
+ for(const x of sorted){
+  if(x.type!=="video"){const key=[x.type,x.subject||"",x.topic||"",x.name||"",x.url].join("|");if(!chosen.has(key))chosen.set(key,x);continue}
+  const base=x.url.replace(/\/(?:240|360|480|720|1080)p\//i,"/{quality}p/").replace(/[?&]bitrate=[^&]*/ig,"").replace(/[?&]$/,"");
+  const key=[x.subject||"",x.topic||"",x.name||"",base].join("|"), prev=chosen.get(key);
+  if(!prev||qualityOf(x.url)>qualityOf(prev.url))chosen.set(key,x);
+ }
+ return [...chosen.values()].sort((a,b)=>a._order-b._order);
+}
+function txtExport(){
+ const selected=exportItems(), out=["COURSE: "+($("#batchName").value.trim()||"Untitled Batch"),"BATCH ID: "+($("#batchId").value.trim()||"N/A")];
+ const description=$("#description").value.trim();if(description)out.push("DESCRIPTION: "+description);
+ out.push("TOTAL RESOURCES: "+selected.length,"=".repeat(64));
+ let currentSubject="",currentFaculty="",currentTopic="",lesson=0;
+ for(const x of selected){
+  const subject=x.subject||"Uncategorised";
+  if(subject!==currentSubject){currentSubject=subject;currentTopic="";out.push("","SUBJECT: "+subject,"-".repeat(64))}
+  const faculty=x.faculty||x.teacher||x.instructor||"";
+  if(faculty&&faculty!==currentFaculty){currentFaculty=faculty;out.push("FACULTY: "+faculty)}
+  const topic=x.topic||"";
+  if(topic&&topic!==currentTopic){currentTopic=topic;out.push("","TOPIC: "+topic)}
+  if(x.type==="video"){lesson++;out.push(String(lesson)+". "+x.name+(qualityOf(x.url)?" ["+qualityOf(x.url)+"p]":""))}
+  else out.push((x.type||"RESOURCE").toUpperCase()+": "+x.name);
+  out.push(x.url);
+ }
+ return out.join("\n")+"\n";
+}
+$("#txt").onclick=downloadTxt;
 async function loadProviders(){try{const r=await fetch("/api/providers");if(!r.ok)throw Error("API "+r.status);const d=await r.json();providers=d.providers||[];renderProviders();renderWebProviderOptions();webProviderFields();$("#apiStatus").textContent="Connected · "+providers.length+" institutes"}catch(e){$("#apiStatus").textContent="API offline · run the Studio server to manage institutes";$("#providerList").innerHTML='<div class="notice"><b>Server not connected</b><span>Start with: uvicorn studio_api:app --host 0.0.0.0 --port 8000</span></div>'}}
 function renderProviders(){const badge=p=>p.status==="web_api_ready"?"WEB API READY":p.status==="existing_telegram"?"TELEGRAM HANDLER · WEB API NOT WIRED":"CONFIGURATION ONLY";
  $("#providerList").innerHTML=providers.length?providers.map(p=>'<article class="provider"><div class="providerTop"><b>'+esc(p.name)+'</b><span class="providerState">'+esc(badge(p))+'</span></div><p>'+esc(p.notes||p.adapter)+'</p><small>'+esc(p.adapter.toUpperCase())+' · '+esc(p.slug)+'</small><button class="removeProvider" data-remove="'+esc(p.slug)+'">Remove</button></article>').join(""):'<div class="empty">No institutes registered yet.</div>'}
@@ -55,7 +96,7 @@ $("#mgExtract").onclick=async()=>{
  $("#mgExtract").disabled=true;$("#mgExtractStatus").textContent="Reading subjects, topics and resource links…";
  try{
   const d=await mgRequest("/api/adapters/mgconcept/extract",{session_id:mgSessionId,batch_id:batchId});
-  const got=(d.items||[]).map(x=>({name:x.name,url:x.url,type:x.type,subject:x.subject,topic:x.topic,headers:x.headers||undefined,mime_type:x.mime_type||undefined}));
+  const got=(d.items||[]).map(x=>({name:x.name,url:x.url,type:x.type,subject:x.subject,topic:x.topic}));
   items=items.concat(got);$("#batchName").value=d.batch?.name||"MGConcept Batch";$("#batchId").value=batchId;
   update();view("batch");
   $("#mgExtractStatus").textContent="Imported "+got.length+" links. "+(d.warnings?.length?d.warnings.length+" item(s) skipped; return to Provider Adapters for details.":"No decoding warnings.");
@@ -75,19 +116,19 @@ const webTokenOnly=new Set(["physics-wallah","khan-gs","classplus"]);
 function webStatus(s){$("#webSessionStatus").textContent=s}
 function renderWebProviderOptions(){
  const select=$("#webProvider"),known=new Set([...select.options].map(o=>o.value));
- providers.filter(p=>p.status==="web_api_ready"&&(p.adapter==="custom_rest"||p.adapter==="vidyagram"||p.adapter==="moodle"||p.adapter==="kgs"||p.adapter==="selectionway"||p.adapter==="videocrypt")&&!known.has(p.slug)).forEach(p=>{
-  const opt=document.createElement("option");opt.value=p.slug;opt.textContent=p.name+" · "+(p.adapter==="moodle"?"Moodle":p.adapter==="kgs"?"KGS":p.adapter==="selectionway"?"SelectionWay":p.adapter==="videocrypt"?"VideoCrypt":"Custom REST");select.appendChild(opt);
+ providers.filter(p=>(p.status==="web_api_ready"||(p.status==="needs_live_verification"&&p.adapter==="appx"))&&(p.adapter==="appx"||p.adapter==="custom_rest"||p.adapter==="vidyagram"||p.adapter==="moodle"||p.adapter==="kgs"||p.adapter==="selectionway"||p.adapter==="videocrypt")&&!known.has(p.slug)).forEach(p=>{
+  const opt=document.createElement("option");opt.value=p.slug;opt.textContent=p.name+" · "+(p.adapter==="appx"?"AppX":p.adapter==="moodle"?"Moodle":p.adapter==="kgs"?"KGS":p.adapter==="selectionway"?"SelectionWay":p.adapter==="videocrypt"?"VideoCrypt":"Custom REST");select.appendChild(opt);
  });
 }
 function webProviderFields(){
  const slug=$("#webProvider").value, p=providers.find(x=>x.slug===slug), mode=p?.auth_mode||"login_token";
- const appx=slug==="appx-universal"||slug==="parmar-academy";
+ const appx=p?.adapter==="appx"||slug==="appx-universal"||slug==="parmar-academy"||slug==="yodha";
  $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
  $("#webBaseUrl").placeholder=slug==="moodle"?"https://your-moodle-domain.com":slug==="graphy"?"https://your-graphy-portal.com":slug==="trainercentral"?"https://your-trainercentral-portal.com":slug==="utkarsh"?"https://e-utkarsh.com":"https://institute-api-origin.com";
  $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
  $("#webUserIdWrap").hidden=!(appx||slug==="selectionway"||slug==="videocrypt");
  $("#appxTokenFileWrap").hidden=!appx;
- if(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh") $("#webBaseUrl").value=p?.base_url||"";
+ if(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh") $("#webBaseUrl").value=(p?.base_url||"").trim()||(slug==="yodha"?"https://yodhaappapi.classx.co.in":"");
  const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
  $("#webTokenWrap").hidden=!(tokenOnly||appx||slug==="selectionway"||slug==="videocrypt"||slug==="graphy"||slug==="trainercentral");
  $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
@@ -97,6 +138,12 @@ function webProviderFields(){
 }
 async function webRequest(path,body){
  const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok)throw Error(d.detail||"Provider request failed ("+r.status+")");
+ return d;
+}
+async function webGet(path){
+ const r=await fetch(path,{method:"GET",headers:{"Accept":"application/json"}});
  const d=await r.json().catch(()=>({}));
  if(!r.ok)throw Error(d.detail||"Provider request failed ("+r.status+")");
  return d;
@@ -112,15 +159,16 @@ $("#webLogin").onclick=async()=>{
  const cfg=providers.find(x=>x.slug===slug), mode=cfg?.auth_mode||"login_token";
  const needsToken=webTokenOnly.has(slug)||mode==="bearer"||mode==="header";
  const needsCredentials=!needsToken&&mode!=="none";
- const appxLogin=slug==="appx-universal"||slug==="parmar-academy";
+ const appxLogin=cfg?.adapter==="appx"||slug==="appx-universal"||slug==="parmar-academy"||slug==="yodha";
  if(needsCredentials&&slug!=="selectionway"&&slug!=="videocrypt"&&slug!=="graphy"&&slug!=="trainercentral"&&((!username&&!(appxLogin&&token))||(!password&&!(appxLogin&&(token||username.includes("*")))))){webStatus("Enter ID*Password or an AppX access token.");return}
  if(needsToken&&!token){webStatus("Paste the provider access token.");return}
  $("#webLogin").disabled=true;webStatus("Connecting securely…");
  try{
-  const base_url=(slug==="appx-universal"||slug==="parmar-academy"||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh")?$("#webBaseUrl").value.trim():"";
+  const base_url=(cfg?.adapter==="appx"||slug==="appx-universal"||slug==="parmar-academy"||slug==="yodha"||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh")?$("#webBaseUrl").value.trim():"";
   const user_id=$("#webUserId").value.trim();
   const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token,base_url,user_id});
   webSessionId=d.session_id;$("#webPassword").value="";$("#webToken").value="";
+  webStatus("Login accepted. Loading your batches…");
   const b=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/batches",{session_id:webSessionId});
   $("#webBatch").innerHTML='<option value="">Select a batch…</option>'+(b.batches||[]).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.id)+'</option>').join("");
   $("#webBatch").disabled=false;$("#webLogout").disabled=false;$("#webExtract").disabled=false;
@@ -133,14 +181,30 @@ $("#webLogin").onclick=async()=>{
 $("#webExtract").onclick=async()=>{
  const slug=$("#webProvider").value,batchId=$("#webBatch").value;
  if(!webSessionId||!batchId){$("#webExtractStatus").textContent="Sign in and select a batch first.";return}
- $("#webExtract").disabled=true;$("#webExtractStatus").textContent="Extracting subjects, topics and resource links…";
+ $("#webExtract").disabled=true;$("#webExtractStatus").textContent="Starting background extraction…";
  try{
-  const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/extract",{session_id:webSessionId,batch_id:batchId});
-  const got=(d.items||[]).map(x=>({name:x.name,url:x.url,type:x.type,subject:x.subject,topic:x.topic}));
-  items=items.concat(got);$("#batchName").value=d.batch?.name||"Imported Batch";$("#batchId").value=batchId;
+  const started=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/extract/start",{session_id:webSessionId,batch_id:batchId});
+  const jobId=started.job_id;
+  let d=null;
+  while(true){
+   await new Promise(resolve=>setTimeout(resolve,2000));
+   d=await webGet("/api/adapters/"+encodeURIComponent(slug)+"/extract/jobs/"+encodeURIComponent(jobId)+"?session_id="+encodeURIComponent(webSessionId));
+   if(d.state==="completed")break;
+   if(d.state==="failed")throw Error(d.error||"Provider extraction failed.");
+   $("#webExtractStatus").textContent="Extraction "+(d.state||"running")+" · "+(d.stage||"working")+"… Keep this page open; you can wait while the server processes the batch.";
+  }
+  const rawItems=Array.isArray(d?.result?.items)?d.result.items:[];
+  const rawWarnings=Array.isArray(d?.result?.warnings)?d.result.warnings:[];
+  const got=rawItems.filter(x=>x&&typeof x==="object"&&!Array.isArray(x)).map(x=>({
+   name:String(x.name||x.title||"Untitled resource"),url:String(x.url||""),type:String(x.type||"other"),
+   subject:String(x.subject||""),topic:String(x.topic||""),faculty:String(x.faculty||x.teacher||x.instructor||""),sequence:Number(x.sequence||x.order||rawItems.indexOf(x)+1)
+  })).filter(x=>/^https?:\/\//i.test(x.url));
+  if(!Array.isArray(items))items=[];
+  items=items.concat(got);$("#batchName").value=d?.result?.batch?.name||"Imported Batch";$("#batchId").value=batchId;
   update();view("batch");
-  $("#webExtractStatus").textContent="Imported "+got.length+" links. "+((d.warnings||[]).length?(d.warnings||[]).length+" warning(s): "+d.warnings.slice(0,3).join(" · "):"No extraction warnings.");
- }catch(e){$("#webExtractStatus").textContent="Extraction failed: "+e.message}
+  const shapeNote=(!Array.isArray(d?.result?.items)?" Provider returned items as "+(d?.result?.items===null?"null":typeof d?.result?.items)+".":"");
+  $("#webExtractStatus").textContent="Imported "+got.length+" links. "+(rawWarnings.length?rawWarnings.length+" warning(s): "+rawWarnings.slice(0,3).map(String).join(" · "):"No extraction warnings.")+shapeNote;
+ }catch(e){$("#webExtractStatus").textContent="Extraction failed: "+(e&&e.message?e.message:String(e))}
  finally{$("#webExtract").disabled=false}
 };
 $("#webLogout").onclick=async()=>{
