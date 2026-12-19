@@ -121,6 +121,7 @@ $("#webLogin").onclick=async()=>{
   const user_id=$("#webUserId").value.trim();
   const d=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/login",{username,password,token,base_url,user_id});
   webSessionId=d.session_id;$("#webPassword").value="";$("#webToken").value="";
+  webStatus("Login accepted. Loading your batches…");
   const b=await webRequest("/api/adapters/"+encodeURIComponent(slug)+"/batches",{session_id:webSessionId});
   $("#webBatch").innerHTML='<option value="">Select a batch…</option>'+(b.batches||[]).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.id)+'</option>').join("");
   $("#webBatch").disabled=false;$("#webLogout").disabled=false;$("#webExtract").disabled=false;
