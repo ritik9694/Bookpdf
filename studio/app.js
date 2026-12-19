@@ -87,7 +87,7 @@ function webProviderFields(){
  $("#webBaseWrap").hidden=!(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
  $("#webUserIdWrap").hidden=!(appx||slug==="selectionway"||slug==="videocrypt");
  $("#appxTokenFileWrap").hidden=!appx;
- if(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh") $("#webBaseUrl").value=p?.base_url||(slug==="yodha"?"https://yodhaappapi.classx.co.in":"");
+ if(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh") $("#webBaseUrl").value=(p?.base_url||"").trim()||(slug==="yodha"?"https://yodhaappapi.classx.co.in":"");
  const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
  $("#webTokenWrap").hidden=!(tokenOnly||appx||slug==="selectionway"||slug==="videocrypt"||slug==="graphy"||slug==="trainercentral");
  $("#webUsernameWrap").hidden=slug==="classplus"||tokenOnly||noAuth;
