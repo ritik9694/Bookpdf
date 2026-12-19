@@ -686,25 +686,41 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
 
         subjects_by_id: Dict[str, Dict[str, Any]] = {}
         subject_errors = []
+        subject_shapes = []
         subject_modes = ("",) if config.get("legacy_appx_flow") else ("0", "1", "")
         for folder_mode in subject_modes:
             params = {"courseid": batch_id}
             if folder_mode:
                 params["folder_wise_course"] = folder_mode
             try:
-                payload = _json(row.http.get(base + "/get/allsubjectfrmlivecourseclass",
-                                             params=params, timeout=25), "Subject list")
-                for subject in _find_array(payload):
+                response = row.http.get(base + "/get/allsubjectfrmlivecourseclass",
+                                        params=params, timeout=25)
+                payload = _json(response, "Subject list")
+                found_rows = _find_array(payload)
+                # Keep only structural metadata in diagnostics; never log tokens,
+                # user records, emails, phone numbers or raw API response bodies.
+                data_value = payload.get("data")
+                subject_shapes.append(
+                    "HTTP {} keys={} data_type={} data_count={}".format(
+                        response.status_code,
+                        ",".join(sorted(str(k) for k in payload.keys())[:12]) or "-",
+                        type(data_value).__name__,
+                        len(data_value) if isinstance(data_value, (list, dict)) else "-"
+                    )
+                )
+                for subject in found_rows:
                     if not isinstance(subject, dict):
                         continue
                     ident = str(_appx_value(subject, "subjectid", "subject_id", "subjectId", "id"))
                     if ident:
                         subjects_by_id.setdefault(ident, subject)
             except Exception as exc:
-                subject_errors.append(str(exc)[:100])
+                subject_errors.append(str(exc)[:140])
         subjects = list(subjects_by_id.values())
         if not subjects:
-            detail = subject_errors[-1] if subject_errors else "The endpoint returned no subject array."
+            detail = subject_errors[-1] if subject_errors else (
+                subject_shapes[-1] if subject_shapes else "No response metadata was available."
+            )
             warnings.append("No subjects returned by this AppX host. " + detail)
 
         seen_urls = set()
