@@ -316,7 +316,7 @@ def _appx_universal_login(slug, username, password, token, provider_config, user
     http.headers.update({
         "Client-Service": "Appx", "Auth-Key": "appxapi", "User-ID": uid,
         "Authorization": auth, "User_app_category": "", "Language": "en",
-        "User-Agent": "okhttp/4.9.1",
+        "Host": parsed.hostname, "User-Agent": "okhttp/4.9.1",
     })
     return _store(ProviderSession(
         slug, "appx_universal", http, uid, auth,
@@ -657,17 +657,18 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
             warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
     if row.kind == "appx_universal":
         base = row.extra["base"]
-        try:
-            detail = _json(row.http.get(base + "/get/course_by_id",
-                                        params={"id": batch_id}, timeout=25),
-                           "Batch detail").get("data") or []
-            if isinstance(detail, list) and detail:
-                title = str(detail[0].get("course_name") or detail[0].get("courseName") or
-                             detail[0].get("name") or title)
-        except Exception as exc:
-            warnings.append("Batch detail unavailable: " + str(exc)[:120])
-
         config = row.extra.get("provider_config") or {}
+        if not config.get("skip_course_detail"):
+            try:
+                detail = _json(row.http.get(base + "/get/course_by_id",
+                                            params={"id": batch_id}, timeout=25),
+                               "Batch detail").get("data") or []
+                if isinstance(detail, list) and detail:
+                    title = str(detail[0].get("course_name") or detail[0].get("courseName") or
+                                 detail[0].get("name") or title)
+            except Exception as exc:
+                warnings.append("Batch detail unavailable: " + str(exc)[:120])
+
         configured_concepts = config.get("concept_ids") or []
         if isinstance(configured_concepts, str):
             configured_concepts = [x.strip() for x in configured_concepts.split(",") if x.strip()]
@@ -678,7 +679,8 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
 
         subjects_by_id: Dict[str, Dict[str, Any]] = {}
         subject_errors = []
-        for folder_mode in ("0", "1", ""):
+        subject_modes = ("",) if config.get("legacy_appx_flow") else ("0", "1", "")
+        for folder_mode in subject_modes:
             params = {"courseid": batch_id}
             if folder_mode:
                 params["folder_wise_course"] = folder_mode
@@ -706,7 +708,8 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 continue
             topics_by_id: Dict[str, Dict[str, Any]] = {}
             topic_errors = []
-            for folder_mode in ("0", "1", ""):
+            topic_modes = ("",) if config.get("legacy_appx_flow") else ("0", "1", "")
+            for folder_mode in topic_modes:
                 topic_params = {"courseid": batch_id, "subjectid": sid}
                 if folder_mode:
                     topic_params["folder_wise_course"] = folder_mode
@@ -757,8 +760,9 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
 
                 content_by_signature: Dict[str, Dict[str, Any]] = {}
                 content_errors = []
+                content_modes = ("",) if config.get("legacy_appx_flow") else ("0", "1", "")
                 for cid in concept_ids:
-                    for folder_mode in ("0", "1", ""):
+                    for folder_mode in content_modes:
                         mode_params = {
                             "courseid": batch_id, "subjectid": sid, "topicid": tid,
                             "conceptid": cid, "start": "-1",
