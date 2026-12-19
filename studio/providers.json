@@ -16,6 +16,21 @@
     "notes": "Parmar Academy AppX host. Uses the shared AppX adapter; confirm account login and folder-wise payload compatibility before treating as verified."
   },
   {
+    "name": "Yodha",
+    "slug": "yodha",
+    "adapter": "appx",
+    "base_url": "https://yodhaappapi.classx.co.in",
+    "login_path": "/post/userLogin · /post/login",
+    "batches_path": "/get/mycoursev2 · /get/mycourse",
+    "contents_path": "/get/course_by_id → /get/allsubjectfrmlivecourseclass → /get/alltopicfrmlivecourseclass → /get/livecourseclassbycoursesubtopconceptapiv3",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video"
+    ],
+    "status": "needs_live_verification",
+    "notes": "Yodha ClassX/AppX API origin confirmed from the portal base_url cookie and live unauthenticated endpoint responses. Video-only manifest; live account login and batch/resource compatibility still require verification."
+  },
+  {
     "name": "Universal AppX / TeachX / ClassX",
     "slug": "appx-universal",
     "adapter": "appx",
