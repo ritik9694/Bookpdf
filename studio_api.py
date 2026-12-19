@@ -7,12 +7,14 @@ import os
 import re
 import secrets
 import tempfile
+import threading
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -27,6 +29,33 @@ ADMIN_TOKEN = os.environ.get("STUDIO_ADMIN_TOKEN", "").strip()
 MG_KEY = b"638udh3829162018"
 
 app = FastAPI(title="Bookpdf Studio API", docs_url=None, redoc_url=None)
+
+# Provider extraction jobs run after the start request returns. Results remain
+# process-local, like provider sessions; credentials/tokens are never persisted.
+_PROVIDER_JOBS: dict[str, dict[str, Any]] = {}
+_PROVIDER_JOBS_LOCK = threading.Lock()
+_PROVIDER_JOB_TTL = 60 * 60
+
+def _run_provider_job(job_id: str, slug: str, session_id: str, batch_id: str) -> None:
+    with _PROVIDER_JOBS_LOCK:
+        job = _PROVIDER_JOBS.get(job_id)
+        if not job:
+            return
+        job.update({"state": "running", "stage": "extracting"})
+    try:
+        result = studio_provider_adapters.extract(session_id, batch_id)
+        with _PROVIDER_JOBS_LOCK:
+            job = _PROVIDER_JOBS.get(job_id)
+            if job is not None:
+                job.update({"state": "completed", "stage": "complete", "result": result,
+                            "finished_at": __import__("time").time()})
+    except Exception as exc:
+        logging.exception("Provider background extraction failed for slug=%s batch_id=%s", slug, batch_id)
+        with _PROVIDER_JOBS_LOCK:
+            job = _PROVIDER_JOBS.get(job_id)
+            if job is not None:
+                job.update({"state": "failed", "stage": "failed",
+                            "error": str(exc)[:300], "finished_at": __import__("time").time()})
 app.mount("/studio", StaticFiles(directory=str(STUDIO_DIR), html=True), name="studio")
 
 
@@ -272,8 +301,47 @@ def provider_batches(slug: str, payload: ProviderSessionIn):
         raise HTTPException(400, str(exc)[:300])
 
 
+@app.post("/api/adapters/{slug}/extract/start", status_code=202)
+def provider_extract_start(slug: str, payload: ProviderExtractIn, background_tasks: BackgroundTasks):
+    try:
+        row = studio_provider_adapters._get(payload.session_id)
+        if row.slug != slug:
+            raise ValueError("Session does not belong to this provider.")
+        job_id = uuid.uuid4().hex
+        with _PROVIDER_JOBS_LOCK:
+            # Prune old completed jobs without disturbing active work.
+            now = __import__("time").time()
+            for key, value in list(_PROVIDER_JOBS.items()):
+                if value.get("finished_at", now) < now - _PROVIDER_JOB_TTL:
+                    _PROVIDER_JOBS.pop(key, None)
+            _PROVIDER_JOBS[job_id] = {"job_id": job_id, "slug": slug,
+                "session_id": payload.session_id, "batch_id": payload.batch_id,
+                "state": "queued", "stage": "queued", "created_at": now}
+        background_tasks.add_task(_run_provider_job, job_id, slug, payload.session_id, payload.batch_id)
+        return {"job_id": job_id, "state": "queued", "poll_after_ms": 2000}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+@app.get("/api/adapters/{slug}/extract/jobs/{job_id}")
+def provider_extract_job(slug: str, job_id: str, session_id: str):
+    try:
+        row = studio_provider_adapters._get(session_id)
+        if row.slug != slug:
+            raise ValueError("Session does not belong to this provider.")
+        with _PROVIDER_JOBS_LOCK:
+            job = _PROVIDER_JOBS.get(job_id)
+            if not job or job.get("slug") != slug or job.get("session_id") != session_id:
+                raise HTTPException(404, "Extraction job not found or expired.")
+            return {k: v for k, v in job.items()
+                    if k not in ("session_id", "slug", "created_at", "finished_at")}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
 @app.post("/api/adapters/{slug}/extract")
 def provider_extract(slug: str, payload: ProviderExtractIn):
+    # Backward-compatible synchronous endpoint for existing clients.
     try:
         row = studio_provider_adapters._get(payload.session_id)
         if row.slug != slug:
