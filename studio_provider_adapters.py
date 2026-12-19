@@ -724,13 +724,45 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     video_count += 1
                     if not node_id:
                         continue
+                    # Some AppX tenants include encrypted media fields in the
+                    # folder row itself. Decode these with the same proven AppX
+                    # AES-CBC decoder before making another API request.
+                    for field in ("download_link", "file_link", "video_url", "embed_url", "url"):
+                        raw = _appx_value(node, field)
+                        if raw:
+                            add_media(name, raw, "video", subject=parent_name, topic=name)
+                    node_links = _appx_value(node, "download_links", "downloadLinks")
+                    if isinstance(node_links, list):
+                        for entry in node_links:
+                            if isinstance(entry, dict):
+                                for field in ("path", "backup_url", "backup_url2", "url"):
+                                    raw = _appx_value(entry, field)
+                                    if raw:
+                                        add_media(name, raw, "video", subject=parent_name, topic=name)
+
                     try:
-                        video_payload = _json(row.http.get(
-                            base + "/get/fetchVideoDetailsById",
-                            params={"course_id": batch_id, "video_id": node_id,
-                                    "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
-                            timeout=30,
-                        ), "Yodha video details")
+                        # Yodha rate-limits video detail lookups (HTTP 429). Pace
+                        # requests and retry transient throttling instead of
+                        # treating it as a decryption failure.
+                        if video_count > 1:
+                            time.sleep(1.0)
+                        video_response = None
+                        for attempt in range(5):
+                            video_response = row.http.get(
+                                base + "/get/fetchVideoDetailsById",
+                                params={"course_id": batch_id, "video_id": node_id,
+                                        "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
+                                timeout=30,
+                            )
+                            if video_response.status_code != 429:
+                                break
+                            retry_after = video_response.headers.get("Retry-After", "")
+                            try:
+                                wait_for = float(retry_after)
+                            except (TypeError, ValueError):
+                                wait_for = min(2 ** (attempt + 1), 16)
+                            time.sleep(max(1.0, min(wait_for, 20.0)))
+                        video_payload = _json(video_response, "Yodha video details")
                         detail = video_payload.get("data") or video_payload.get("result") or {}
                         if isinstance(detail, list):
                             detail = detail[0] if detail else {}
