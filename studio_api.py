@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import re
 import secrets
@@ -279,6 +280,7 @@ def provider_extract(slug: str, payload: ProviderExtractIn):
             raise ValueError("Session does not belong to this provider.")
         return studio_provider_adapters.extract(payload.session_id, payload.batch_id)
     except Exception as exc:
+        logging.exception("Provider extraction failed for slug=%s batch_id=%s", slug, payload.batch_id)
         raise HTTPException(400, str(exc)[:300])
 
 
