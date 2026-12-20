@@ -466,11 +466,11 @@ class HLSProxyIn(BaseModel):
 def _validate_hls_proxy_url(raw: str):
     from urllib.parse import urlparse
     parsed = urlparse(str(raw or ""))
-    allowed_path = (
-        parsed.path.startswith("/live/")
-        if parsed.hostname == "liveclasses-so.classx.co.in"
-        else parsed.path.startswith("/videos/")
-    )
+    allowed_prefix = {
+        "liveclasses-so.classx.co.in": "/live/",
+        "appx-recordings-mcdn.akamai.net.in": "/drm/",
+    }.get(parsed.hostname, "/videos/")
+    allowed_path = parsed.path.startswith(allowed_prefix)
     if (parsed.scheme != "https" or parsed.hostname not in _HLS_HOSTS or
             parsed.port not in (None, 443) or parsed.username or parsed.password or
             parsed.fragment or not allowed_path):
