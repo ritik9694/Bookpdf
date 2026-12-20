@@ -406,7 +406,7 @@ class StudioApiTests(unittest.TestCase):
             status_code = 200
             headers = {"Content-Type": "application/vnd.apple.mpegurl"}
             def iter_content(self, _size):
-                yield b"#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=800000\\n720p/index.m3u8\\n"
+                yield b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\n720p/index.m3u8\n"
             def close(self):
                 pass
 
