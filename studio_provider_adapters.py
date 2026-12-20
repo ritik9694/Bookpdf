@@ -680,7 +680,7 @@ def _edge_cache_url_expired(url: str, safety_seconds: int = 90) -> bool:
                   if part.partition("=")[0] == "edge-cache-token"), "")
     if not token:
         return False
-    match = re.search(r"(?:^|~)Expires=(\\d+)(?:~|$)", token)
+    match = re.search(r"(?:^|~)Expires=(\d+)(?:~|$)", token)
     if not match:
         return True
     try:
