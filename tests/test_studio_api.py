@@ -547,6 +547,18 @@ class YodhaDetailRefreshTests(unittest.TestCase):
 
 
 
+    def test_classx_edge_token_expiry_detection(self):
+        import time
+        from urllib.parse import quote
+        past = int(time.time()) - 60
+        future = int(time.time()) + 3600
+        expired = "https://transcoded-videos-legacy.classx.co.in/videos/a/master.m3u8?edge-cache-token=URLPrefix=x~Expires={}~Signature=y".format(past)
+        fresh = "https://transcoded-videos.classx.co.in/videos/a/master.m3u8?edge-cache-token=URLPrefix=x~Expires={}~Signature=y".format(future)
+        malformed = "https://transcoded-videos.classx.co.in/videos/a/master.m3u8?edge-cache-token=broken"
+        self.assertTrue(studio_provider_adapters._edge_cache_url_expired(expired))
+        self.assertFalse(studio_provider_adapters._edge_cache_url_expired(fresh))
+        self.assertTrue(studio_provider_adapters._edge_cache_url_expired(malformed))
+
     def test_yodha_refreshes_short_lived_legacy_classx_url(self):
         class FakeResponse:
             status_code = 200
