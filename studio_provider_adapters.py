@@ -908,9 +908,10 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                             decoded = _decrypt_appx(raw)
                             if not decoded:
                                 continue
-                            # For stale Akamai rows, accept only a genuinely
-                            # different CDN host as a refresh, not the same dead URL.
-                            if stale_yodha_host and urlparse(decoded).hostname == "appx-transcoded-videos-mcdn.akamai.net.in":
+                            # Reject only the exact stale URL. AppX may refresh a
+                            # video onto a new path or signed query on the same CDN;
+                            # host-only filtering discarded those valid refreshed URLs.
+                            if stale_yodha_host and decoded in direct_urls:
                                 continue
                             before_detail = len(items)
                             add_media(detail_name, raw, "video", subject=parent_name,
