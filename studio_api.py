@@ -15,7 +15,7 @@ from typing import Any, Optional
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 import studio_adapters
@@ -451,6 +451,109 @@ def diagnose_hls(payload: HLSProbeIn):
         except Exception as exc:
             results.append({"url": raw.split("?")[0], "error": str(exc)[:200]})
     return {"results": results, "note": "A sampled playlist/segment check; signed query values are not returned."}
+
+
+class HLSProxyIn(BaseModel):
+    url: str = Field(min_length=20, max_length=8192)
+
+
+def _validate_hls_proxy_url(raw: str):
+    from urllib.parse import urlparse
+    parsed = urlparse(str(raw or ""))
+    if (parsed.scheme != "https" or parsed.hostname not in _HLS_HOSTS or
+            parsed.port not in (None, 443) or parsed.username or parsed.password or
+            parsed.fragment or not parsed.path.startswith("/videos/")):
+        raise ValueError("Only approved HTTPS AppX course-media URLs are allowed.")
+    return parsed
+
+
+@app.get("/api/proxy/hls")
+def proxy_hls(url: str, range_header: Optional[str] = Header(default=None, alias="Range")):
+    """Same-origin, allowlisted HLS proxy for CDNs that omit browser CORS headers."""
+    import requests
+    from urllib.parse import quote, urljoin, urlparse
+    try:
+        parsed = _validate_hls_proxy_url(url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    request_headers = {
+        "User-Agent": "Mozilla/5.0 Bookpdf-HLS-Proxy",
+        "Accept": "*/*",
+    }
+    if range_header:
+        request_headers["Range"] = range_header
+    try:
+        upstream = requests.get(url, headers=request_headers, timeout=(5, 30),
+                                stream=True, allow_redirects=False)
+    except requests.RequestException:
+        raise HTTPException(502, "Course CDN could not be reached.")
+
+    content_type = upstream.headers.get("Content-Type", "application/octet-stream")
+    is_playlist = parsed.path.lower().endswith(".m3u8") or "mpegurl" in content_type.lower()
+    if upstream.status_code < 200 or upstream.status_code >= 300:
+        status = upstream.status_code
+        upstream.close()
+        return Response(status_code=status, content="Course CDN returned an error.")
+
+    if is_playlist:
+        try:
+            body = bytearray()
+            for chunk in upstream.iter_content(16384):
+                if chunk:
+                    body.extend(chunk)
+                    if len(body) > 1024 * 1024:
+                        raise HTTPException(502, "HLS playlist exceeds the 1 MiB safety limit.")
+            upstream.close()
+            playlist = bytes(body).decode("utf-8-sig", "replace")
+            if not playlist.lstrip().startswith("#EXTM3U"):
+                return Response(status_code=502, content="CDN response is not a valid HLS playlist.")
+
+            def proxied(target: str) -> str:
+                absolute = urljoin(url, target.strip())
+                _validate_hls_proxy_url(absolute)
+                return "/api/proxy/hls?url=" + quote(absolute, safe="")
+
+            rewritten = []
+            for line in playlist.splitlines():
+                stripped = line.strip()
+                if not stripped:
+                    rewritten.append(line)
+                elif stripped.startswith("#"):
+                    rewritten.append(re.sub(
+                        r'URI="([^"]+)"',
+                        lambda match: 'URI="' + proxied(match.group(1)) + '"',
+                        line,
+                    ))
+                else:
+                    rewritten.append(proxied(stripped))
+            headers = {"Cache-Control": "no-store"}
+            return Response("\n".join(rewritten) + "\n",
+                            media_type="application/vnd.apple.mpegurl",
+                            headers=headers)
+        except HTTPException:
+            upstream.close()
+            raise
+        except Exception:
+            upstream.close()
+            raise HTTPException(502, "Could not safely rewrite the HLS playlist.")
+
+    response_headers = {"Cache-Control": "no-store"}
+    for header in ("Content-Length", "Content-Range", "Accept-Ranges"):
+        value = upstream.headers.get(header)
+        if value:
+            response_headers[header] = value
+
+    def stream_body():
+        try:
+            for chunk in upstream.iter_content(64 * 1024):
+                if chunk:
+                    yield chunk
+        finally:
+            upstream.close()
+
+    return StreamingResponse(stream_body(), status_code=upstream.status_code,
+                             media_type=content_type, headers=response_headers)
 
 
 if __name__ == "__main__":
