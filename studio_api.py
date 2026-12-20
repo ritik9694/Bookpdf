@@ -451,6 +451,14 @@ def diagnose_hls(payload: HLSProbeIn):
                                     ss, st, sb = _hls_fetch(seg_url)
                                     row["first_segment"] = {"http_status": ss, "content_type": st,
                                                             "bytes_sampled": len(sb)}
+                        elif cs == 200 and cb and (
+                                "video/" in ct.lower() or
+                                "octet-stream" in ct.lower() or
+                                "mp2t" in ct.lower()):
+                            # Some master/media playlists reference TS segments directly.
+                            # Do not misclassify a valid segment as a malformed child playlist.
+                            row["first_segment"] = {"http_status": cs, "content_type": ct,
+                                                    "bytes_sampled": len(cb)}
             elif status == 200:
                 row["body_preview"] = text_body[:160].replace("\n", " ")
             results.append(row)
