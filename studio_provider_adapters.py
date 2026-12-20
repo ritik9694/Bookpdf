@@ -127,7 +127,7 @@ def _yodha_retry_after(response: Any, attempt: int) -> float:
         delay = float(raw)
     except (TypeError, ValueError):
         delay = float(2 ** (attempt + 1))
-    return max(1.0, min(delay, 60.0))
+    return max(1.0, min(delay, 180.0))
 
 
 def _item(items: list, name: Any, url: Any, kind: str, **meta: Any) -> None:
@@ -742,11 +742,11 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
     except (TypeError, ValueError):
         max_detail_lookups = 500
     try:
-        detail_min_interval = max(0.25, min(float(os.environ.get("YODHA_DETAIL_MIN_INTERVAL", "1.0")), 10.0))
+        detail_min_interval = max(0.25, min(float(os.environ.get("YODHA_DETAIL_MIN_INTERVAL", "2.0")), 10.0))
     except (TypeError, ValueError):
         detail_min_interval = 1.0
     try:
-        detail_max_retries = max(0, min(int(os.environ.get("YODHA_DETAIL_429_RETRIES", "2")), 4))
+        detail_max_retries = max(0, min(int(os.environ.get("YODHA_DETAIL_429_RETRIES", "5")), 6))
     except (TypeError, ValueError):
         detail_max_retries = 2
     last_detail_request_at = 0.0
