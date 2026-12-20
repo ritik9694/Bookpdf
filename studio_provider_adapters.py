@@ -864,10 +864,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                     max_detail_lookups
                                 )
                             )
-                        if stale_yodha_host:
-                            for raw in direct_raw:
-                                add_media(name, raw, "video", subject=parent_name,
-                                          topic=name, faculty=faculty, sequence=sequence)
+                        # Do not put an already-known 404 CDN URL back into the manifest.
                         continue
                     try:
                         video_response = None
@@ -890,7 +887,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         if video_response is not None and video_response.status_code == 429:
                             detail_rate_limited = True
                             warnings.append(
-                                "Yodha video detail API remained rate-limited after {} retries (HTTP 429); remaining detail lookups were paused and folder-row URLs retained.".format(
+                                "Yodha video detail API remained rate-limited after {} retries (HTTP 429); remaining detail lookups were paused; stale CDN URLs were excluded.".format(
                                     detail_max_retries
                                 )
                             )
