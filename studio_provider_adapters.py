@@ -864,6 +864,9 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     stale_yodha_hosts = {
                         "appx-transcoded-videos-mcdn.akamai.net.in",
                         "appx-recordings-mcdn.akamai.net.in",
+                        # Legacy static-db host returns 404 for the supplied batch's
+                        # signed MP4 objects; force authorized detail refresh.
+                        "static-db.appx.co.in",
                     }
                     stale_yodha_host = any(
                         (urlparse(url).hostname in stale_yodha_hosts) or
@@ -951,6 +954,9 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                             # video onto a new path or signed query on the same CDN;
                             # host-only filtering discarded those valid refreshed URLs.
                             if stale_yodha_host and decoded in direct_urls:
+                                continue
+                            if urlparse(decoded).hostname == "static-db.appx.co.in":
+                                # Do not re-emit a different URL on the same dead host.
                                 continue
                             before_detail = len(items)
                             add_media(detail_name, raw, "video", subject=parent_name,
