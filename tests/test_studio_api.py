@@ -417,7 +417,7 @@ class YodhaDetailRefreshTests(unittest.TestCase):
                     self.detail_ids.append(video_id)
                     return FakeResponse({"data": {
                         "Title": "Refreshed " + str(video_id),
-                        "download_link": "https://cdn.example.net/{}/master.m3u8".format(video_id),
+                        "download_link": "https://appx-transcoded-videos-mcdn.akamai.net.in/videos/refreshed-{}/master.m3u8".format(video_id),
                     }})
                 raise AssertionError("Unexpected Yodha endpoint: " + url)
 
@@ -432,7 +432,7 @@ class YodhaDetailRefreshTests(unittest.TestCase):
 
         self.assertEqual(len(fake.detail_ids), 10)
         self.assertEqual(len(result["items"]), 10)
-        self.assertTrue(all("cdn.example.net" in item["url"] for item in result["items"]))
+        self.assertTrue(all("/videos/refreshed-" in item["url"] for item in result["items"]))
         self.assertFalse(any("detail lookup limit" in warning.lower()
                              for warning in result["warnings"]))
 
