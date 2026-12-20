@@ -798,10 +798,9 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     sequence = video_count
                     if not node_id:
                         continue
-                    # Folder rows can contain stale CDN URLs. For the known
-                    # legacy Yodha Akamai host, ask the detail endpoint for a
-                    # refreshed URL first; only fall back to the folder URL if
-                    # the detail response has no usable alternate host.
+                    # Folder rows can contain stale Yodha Akamai video or
+                    # recording URLs. Ask the authorized detail endpoint for
+                    # refreshed playback metadata; never synthesize DRM URLs.
                     direct_raw = []
                     direct_fields = ("download_link", "downloadLink", "file_link", "fileLink", "video_url", "videoUrl", "video_link", "videoLink", "embed_url", "embedUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "download_url", "downloadUrl", "lesson_url", "encrypted_url", "encryptedUrl", "url", "link")
                     for field in direct_fields:
@@ -818,8 +817,12 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                         direct_raw.append(raw)
 
                     direct_urls = [_decrypt_appx(raw) for raw in direct_raw]
+                    stale_yodha_hosts = {
+                        "appx-transcoded-videos-mcdn.akamai.net.in",
+                        "appx-recordings-mcdn.akamai.net.in",
+                    }
                     stale_yodha_host = any(
-                        urlparse(url).hostname == "appx-transcoded-videos-mcdn.akamai.net.in"
+                        urlparse(url).hostname in stale_yodha_hosts
                         for url in direct_urls if url
                     )
                     before_node_links = len(items)
