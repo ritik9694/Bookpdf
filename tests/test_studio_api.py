@@ -395,6 +395,29 @@ class StudioApiTests(unittest.TestCase):
                 "https://transcoded-recordings.classx.co.in/drm/license/master.m3u8"
             )
 
+    def test_hls_diagnostics_preserves_signed_query_for_child_and_segment(self):
+        from urllib.parse import urlparse
+
+        token = "edge-cache-token=URLPrefix=prefix~Expires=1797788056~Signature=abc"
+        master = "https://transcoded-videos.classx.co.in/videos/yodhaapp-data/master.m3u8?" + token
+        calls = []
+
+        def fake_fetch(url):
+            calls.append(url)
+            if len(calls) == 1:
+                return 200, "application/vnd.apple.mpegurl", b"#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=800000\\n720p/index.m3u8\\n"
+            if len(calls) == 2:
+                return 200, "application/vnd.apple.mpegurl", b"#EXTM3U\\nsegment.ts\\n"
+            return 200, "video/mp2t", b"segment"
+
+        with patch.object(studio_api, "_hls_fetch", side_effect=fake_fetch):
+            result = studio_api.diagnose_hls(studio_api.HLSProbeIn(urls=[master]))
+
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(token in urlparse(url).query for url in calls))
+        self.assertEqual(result["results"][0]["child"]["http_status"], 200)
+        self.assertEqual(result["results"][0]["first_segment"]["http_status"], 200)
+
     def test_hls_proxy_route_blocks_drm_recording_path(self):
         response = self.client.get("/api/proxy/hls", params={
             "url": "https://transcoded-recordings.classx.co.in/drm/license/master.m3u8"
