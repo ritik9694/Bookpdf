@@ -384,7 +384,13 @@ def decode_mgconcept(payload: dict[str, str]):
 class HLSProbeIn(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=6)
 
-_HLS_HOSTS = {"appx-transcoded-videos-mcdn.akamai.net.in", "transcoded-videos-v2.classx.co.in"}
+_HLS_HOSTS = {
+    "appx-transcoded-videos-mcdn.akamai.net.in",
+    "transcoded-videos-v2.classx.co.in",
+    "transcoded-videos-legacy.classx.co.in",
+    "appx-recordings-mcdn.akamai.net.in",
+    "liveclasses-so.classx.co.in",
+}
 
 def _hls_fetch(url: str) -> tuple[int, str, bytes]:
     import requests
@@ -460,10 +466,15 @@ class HLSProxyIn(BaseModel):
 def _validate_hls_proxy_url(raw: str):
     from urllib.parse import urlparse
     parsed = urlparse(str(raw or ""))
+    allowed_path = (
+        parsed.path.startswith("/live/")
+        if parsed.hostname == "liveclasses-so.classx.co.in"
+        else parsed.path.startswith("/videos/")
+    )
     if (parsed.scheme != "https" or parsed.hostname not in _HLS_HOSTS or
             parsed.port not in (None, 443) or parsed.username or parsed.password or
-            parsed.fragment or not parsed.path.startswith("/videos/")):
-        raise ValueError("Only approved HTTPS AppX course-media URLs are allowed.")
+            parsed.fragment or not allowed_path):
+        raise ValueError("Only approved HTTPS course-media playlist and segment URLs are allowed.")
     return parsed
 
 
