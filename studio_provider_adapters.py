@@ -837,6 +837,11 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     stale_yodha_hosts = {
                         "appx-transcoded-videos-mcdn.akamai.net.in",
                         "appx-recordings-mcdn.akamai.net.in",
+                        # Legacy/current ClassX hosts commonly return short-lived
+                        # edge-cache-token URLs; refresh them through the authorized
+                        # Yodha detail endpoint instead of exporting stale tokens.
+                        "transcoded-videos.classx.co.in",
+                        "transcoded-videos-legacy.classx.co.in",
                     }
                     stale_yodha_host = any(
                         urlparse(url).hostname in stale_yodha_hosts
@@ -851,7 +856,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         if len(items) > before_node_links:
                             continue
 
-                    # A stale Akamai URL warrants one targeted detail lookup.
+                    # A stale/short-lived CDN URL warrants one targeted detail lookup.
                     # Do not stop arbitrarily after eight lessons: pace calls and
                     # honour Retry-After, while retaining a hard safety ceiling.
                     if detail_rate_limited:
@@ -891,7 +896,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                     detail_max_retries
                                 )
                             )
-                            # Never emit the known-stale Akamai URL as a fallback.
+                            # Never emit a known-stale signed CDN URL as a fallback.
                             continue
                         video_payload = _json(video_response, "Yodha video details")
                         detail = video_payload.get("data") or video_payload.get("result") or {}
