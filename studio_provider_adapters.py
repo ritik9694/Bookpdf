@@ -932,10 +932,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         if stale_yodha_host and fresh_detail_count == 0:
                             warnings.append("Video {}: provider returned no fresh playback URL; stale CDN URL was excluded.".format(node_id[:50]))
                     except Exception as exc:
-                        if stale_yodha_host:
-                            for raw in direct_raw:
-                                add_media(name, raw, "video", subject=parent_name,
-                                          topic=name, faculty=faculty, sequence=sequence)
+                        # A failed refresh must not reintroduce the known-stale CDN URL.
                         warnings.append("Video {} detail failed: {}".format(
                             node_id[:50], str(exc)[:100]))
                     continue
