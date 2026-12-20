@@ -574,6 +574,54 @@ def proxy_hls(url: str, range_header: Optional[str] = Header(default=None, alias
     return StreamingResponse(stream_body(), status_code=upstream.status_code,
                              media_type=content_type, headers=response_headers)
 
+class MediaProbeIn(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=12)
+
+
+@app.post("/api/diagnostics/media")
+def diagnose_media(payload: MediaProbeIn):
+    """Probe direct media URLs with a tiny byte range; never download the full video."""
+    import requests
+    from urllib.parse import urlparse
+    allowed_hosts = _HLS_HOSTS | {
+        "static-db.appx.co.in", "static-db-v2.appx.co.in",
+        "static-db-v3.appx.co.in", "static-db.appx.co.in",
+    }
+    results = []
+    for raw in payload.urls:
+        try:
+            parsed = urlparse(raw)
+            if (parsed.scheme != "https" or parsed.hostname not in allowed_hosts or
+                    parsed.port not in (None, 443) or parsed.username or parsed.password or
+                    parsed.fragment):
+                raise ValueError("URL host is not on the approved course CDN allowlist.")
+            path = parsed.path.lower()
+            if not path.endswith((".mp4", ".m4v", ".mov", ".webm", ".m3u8")) and "/videos/" not in path and "/uploadvideo" not in path:
+                raise ValueError("URL path is not a recognized course-media resource.")
+            response = requests.get(
+                raw,
+                headers={"User-Agent": "Mozilla/5.0 Bookpdf-Media-Diagnostic",
+                         "Accept": "*/*", "Range": "bytes=0-1"},
+                timeout=(5, 12), stream=True, allow_redirects=False,
+            )
+            try:
+                results.append({
+                    "url": parsed.scheme + "://" + parsed.netloc + parsed.path,
+                    "http_status": response.status_code,
+                    "content_type": response.headers.get("Content-Type", ""),
+                    "content_range": response.headers.get("Content-Range", ""),
+                    "accept_ranges": response.headers.get("Accept-Ranges", ""),
+                    "range_probe": response.status_code in (200, 206),
+                    "note": ("CDN accepted byte-range probe; full playback is not guaranteed."
+                             if response.status_code in (200, 206) else
+                             "CDN rejected or could not serve this media URL."),
+                })
+            finally:
+                response.close()
+        except Exception as exc:
+            results.append({"url": raw.split("?")[0], "error": str(exc)[:180]})
+    return {"results": results}
+
 
 if __name__ == "__main__":
     import uvicorn
