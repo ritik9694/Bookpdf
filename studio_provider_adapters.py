@@ -742,11 +742,13 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
     except (TypeError, ValueError):
         max_detail_lookups = 500
     try:
-        detail_min_interval = max(0.25, min(float(os.environ.get("YODHA_DETAIL_MIN_INTERVAL", "2.0")), 10.0))
+        # Yodha aggressively rate-limits detail calls. Default to a conservative
+        # five-second gap; operators may increase it but cannot lower it below 3s.
+        detail_min_interval = max(3.0, min(float(os.environ.get("YODHA_DETAIL_MIN_INTERVAL", "5.0")), 15.0))
     except (TypeError, ValueError):
-        detail_min_interval = 1.0
+        detail_min_interval = 5.0
     try:
-        detail_max_retries = max(0, min(int(os.environ.get("YODHA_DETAIL_429_RETRIES", "5")), 6))
+        detail_max_retries = max(0, min(int(os.environ.get("YODHA_DETAIL_429_RETRIES", "2")), 3))
     except (TypeError, ValueError):
         detail_max_retries = 2
     last_detail_request_at = 0.0
@@ -760,16 +762,31 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
         folder_count += 1
         for start in range(0, 20000, page_size):
             try:
-                response = row.http.get(
-                    base + "/get/folder_contentsv3",
-                    params={"course_id": batch_id, "parent_id": parent_id,
-                            "windowsapp": "true", "start": str(start)},
-                    timeout=30,
-                )
-                payload = _json(response, "Yodha folder contents")
+                payload = None
+                folder_error = None
+                for folder_attempt in range(3):
+                    try:
+                        response = row.http.get(
+                            base + "/get/folder_contentsv3",
+                            params={"course_id": batch_id, "parent_id": parent_id,
+                                    "windowsapp": "true", "start": str(start)},
+                            timeout=(10, 60),
+                        )
+                        payload = _json(response, "Yodha folder contents")
+                        folder_error = None
+                        break
+                    except requests.exceptions.Timeout as exc:
+                        folder_error = exc
+                        if folder_attempt < 2:
+                            time.sleep(2 ** folder_attempt)
+                    except Exception as exc:
+                        folder_error = exc
+                        break
+                if folder_error is not None:
+                    raise folder_error
             except Exception as exc:
                 if start == 0:
-                    warnings.append("Folder {} could not be read: {}".format(
+                    warnings.append("Folder {} could not be read after retries: {}".format(
                         parent_id[:60], str(exc)[:120]))
                 break
 
@@ -838,10 +855,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     # Do not stop arbitrarily after eight lessons: pace calls and
                     # honour Retry-After, while retaining a hard safety ceiling.
                     if detail_rate_limited:
-                        if stale_yodha_host:
-                            for raw in direct_raw:
-                                add_media(name, raw, "video", subject=parent_name,
-                                          topic=name, faculty=faculty, sequence=sequence)
+                        # Known-stale CDN URLs are intentionally excluded if refresh fails.
                         continue
                     if detail_lookup_count >= max_detail_lookups:
                         if not any("detail lookup limit" in warning.lower() for warning in warnings):
@@ -880,10 +894,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                     detail_max_retries
                                 )
                             )
-                            if stale_yodha_host:
-                                for raw in direct_raw:
-                                    add_media(name, raw, "video", subject=parent_name,
-                                              topic=name, faculty=faculty, sequence=sequence)
+                            # Never emit the known-stale Akamai URL as a fallback.
                             continue
                         video_payload = _json(video_response, "Yodha video details")
                         detail = video_payload.get("data") or video_payload.get("result") or {}
@@ -922,9 +933,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                             fresh_detail_count += max(0, len(items) - before_detail)
 
                         if stale_yodha_host and fresh_detail_count == 0:
-                            for raw in direct_raw:
-                                add_media(name, raw, "video", subject=parent_name,
-                                          topic=name, faculty=faculty, sequence=sequence)
+                            warnings.append("Video {}: provider returned no fresh playback URL; stale CDN URL was excluded.".format(node_id[:50]))
                     except Exception as exc:
                         if stale_yodha_host:
                             for raw in direct_raw:
