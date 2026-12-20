@@ -30,6 +30,7 @@ function playItem(index){
  playerCandidates=candidatesFor(item);if(!playerCandidates.length)playerCandidates=[item.url];
  playerAttempt=0;loadPlayerCandidate();
 }
+function hlsProxyUrl(url){return "/api/proxy/hls?url="+encodeURIComponent(url)}
 function loadPlayerCandidate(){
  const video=$("#mediaPlayer"),status=$("#playerStatus"),url=playerCandidates[playerAttempt];
  if(!url){status.textContent="Playback failed · no usable rendition found.";return}
@@ -43,7 +44,7 @@ function loadPlayerCandidate(){
  if(/\.m3u8(?:\?|$)/i.test(url)){
   if(window.Hls&&Hls.isSupported()){
    activeHls=new Hls({enableWorker:true});
-   activeHls.loadSource(url);activeHls.attachMedia(video);
+   activeHls.loadSource(hlsProxyUrl(url));activeHls.attachMedia(video);
    activeHls.on(Hls.Events.MANIFEST_PARSED,()=>{
     const levels=activeHls.levels||[];
     const eligible=levels.map((l,i)=>({i,h:Number(l.height)||0})).filter(x=>x.h>0&&x.h<=720);
@@ -54,7 +55,7 @@ function loadPlayerCandidate(){
    });
    activeHls.on(Hls.Events.ERROR,(_,d)=>{if(d.fatal)retry(d.details||d.type||"HLS error")});
   }else if(video.canPlayType("application/vnd.apple.mpegurl")){
-   video.src=url;
+   video.src=hlsProxyUrl(url);
    video.addEventListener("loadedmetadata",()=>{status.textContent="Stream ready · "+(q?q+"p":"original");video.play().catch(()=>{status.textContent="Stream ready · press Play"})},{once:true});
    video.addEventListener("error",()=>retry("Native HLS error"),{once:true});
   }else status.textContent="This browser does not support HLS playback.";
