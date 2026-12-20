@@ -2,7 +2,7 @@ name: Studio validation
 
 on:
   pull_request:
-    branches: [master]
+    branches: [master, studio-ui]
   push:
     branches: [studio-ui, universal-appx-parity, fix/yodha-detail-refresh-pacing]
 
