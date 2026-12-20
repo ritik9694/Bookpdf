@@ -64,7 +64,26 @@ function loadPlayerCandidate(){
   video.addEventListener("error",()=>retry("Media URL error"),{once:true});
  }
 }
-$("#playerClose").onclick=closePlayer;$("#playerModal").addEventListener("click",e=>{if(e.target===$("#playerModal"))closePlayer()});
+
+$("#diagnoseHls").onclick=async()=>{
+ const out=$("#hlsDiagnostic"),btn=$("#diagnoseHls");
+ const urls=[...new Set((playerCandidates.length?playerCandidates:[]).filter(u=>/\\.m3u8(?:\\?|$)/i.test(u)))].slice(0,6);
+ if(!urls.length){out.hidden=false;out.textContent="No HLS rendition URLs found for this video.";return}
+ btn.disabled=true;out.hidden=false;out.textContent="Checking CDN master playlists, child playlists and first segments…";
+ try{
+  const r=await fetch("/api/diagnostics/hls",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({urls})});
+  const d=await r.json();if(!r.ok)throw Error(d.detail||"Diagnostic request failed");
+  out.textContent=(d.results||[]).map((x,i)=>"Rendition "+(i+1)+": "+(x.url||"")+
+   "\\nMaster: "+(x.http_status??x.error??"unknown")+
+   (x.playlist===undefined?"":" · HLS playlist: "+x.playlist)+
+   (x.child?"\\nChild playlist: "+JSON.stringify(x.child):"")+
+   (x.first_segment?"\\nFirst segment: "+JSON.stringify(x.first_segment):"")+
+   (x.body_preview?"\\nResponse: "+x.body_preview:"")).join("\\n\\n")+
+   "\\n\\nNote: only a small sample is checked; HTTP 200 for the first segment does not guarantee the whole video is intact.";
+ }catch(e){out.textContent="Diagnostic failed: "+e.message}
+ finally{btn.disabled=false}
+};
+\n$("#playerClose").onclick=closePlayer;$("#playerModal").addEventListener("click",e=>{if(e.target===$("#playerModal"))closePlayer()});
 $("#rows").onclick=e=>{const p=e.target.closest("[data-play]");if(p){playItem(Number(p.dataset.play));return}const b=e.target.closest("[data-del]");if(b){items.splice(+b.dataset.del,1);update()}};
 $("#clearBatch").onclick=()=>{if(confirm("Clear all batch items?")){items=[];update()}};
 $("#sample").onclick=()=>{items=[{name:"Sample lecture",url:"https://cdn.example.com/lesson/master.m3u8",type:"video"},{name:"Class notes",url:"https://cdn.example.com/notes.pdf",type:"pdf"}];$("#batchName").value="Studio Demo Batch";$("#batchId").value="DEMO-001";update();view("batch")};
