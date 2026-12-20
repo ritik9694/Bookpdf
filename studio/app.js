@@ -72,7 +72,7 @@ function loadPlayerCandidate(){
    video.src=hlsProxyUrl(url);
    video.addEventListener("loadedmetadata",()=>{status.textContent="Stream ready · "+(q?q+"p":"original");video.play().catch(()=>{status.textContent="Stream ready · press Play"})},{once:true});
    video.addEventListener("error",()=>retry("Native HLS error"),{once:true});
-  }else status.textContent="This browser does not support HLS playback.";
+  }else retry("Native HLS unsupported · switching to alternate source");
  }else{
   video.src=url;
   video.addEventListener("canplay",()=>{status.textContent="Ready · "+(q?q+"p":"original");video.play().catch(()=>{status.textContent="Ready · press Play"})},{once:true});
@@ -82,7 +82,7 @@ function loadPlayerCandidate(){
 
 $("#diagnoseHls").onclick=async()=>{
  const out=$("#hlsDiagnostic"),btn=$("#diagnoseHls");
- const urls=[...new Set((playerCandidates.length?playerCandidates:[]).filter(u=>/\.m3u8(?:\\?|$)/i.test(u)))].slice(0,6);
+ const urls=[...new Set((playerCandidates.length?playerCandidates:[]).filter(u=>/\.m3u8(?:\?|$)/i.test(u)))].slice(0,6);
  if(!urls.length){out.hidden=false;out.textContent="No HLS rendition URLs found for this video.";return}
  btn.disabled=true;out.hidden=false;out.textContent="Checking CDN master playlists, child playlists and first segments…";
  try{
