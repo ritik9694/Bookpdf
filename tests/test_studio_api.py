@@ -547,6 +547,49 @@ class YodhaDetailRefreshTests(unittest.TestCase):
 
 
 
+    def test_yodha_refreshes_short_lived_legacy_classx_url(self):
+        class FakeResponse:
+            status_code = 200
+            headers = {}
+            def __init__(self, payload): self.payload = payload
+            def json(self): return self.payload
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+                self.detail_calls = 0
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/coursenew_by_idv2"):
+                    return FakeResponse({"data": []})
+                if url.endswith("/get/folder_contentsv3"):
+                    if params.get("start") != "0":
+                        return FakeResponse({"data": []})
+                    return FakeResponse({"data": [{
+                        "id": "legacy-01", "Title": "Legacy signed lesson",
+                        "material_type": "VIDEO",
+                        "download_link": "https://transcoded-videos-legacy.classx.co.in/videos/yodhaapp-data/old/master.m3u8?edge-cache-token=old"
+                    }]})
+                if url.endswith("/get/fetchVideoDetailsById"):
+                    self.detail_calls += 1
+                    return FakeResponse({"data": {
+                        "Title": "Legacy signed lesson",
+                        "download_link": "https://transcoded-videos-v2.classx.co.in/videos/yodhaapp-data/refreshed/master.m3u8"
+                    }})
+                raise AssertionError("Unexpected Yodha endpoint: " + url)
+
+        fake = FakeSession()
+        row = studio_provider_adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=fake,
+            user_id="user-1", token="test-token",
+            extra={"base": "https://yodha.example.in", "provider_config": {}},
+        )
+        with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
+            result = studio_provider_adapters._yodha_folder_extract(row, "batch-1", "Test batch")
+        self.assertEqual(fake.detail_calls, 1)
+        self.assertEqual(len(result["items"]), 1)
+        self.assertIn("transcoded-videos-v2.classx.co.in", result["items"][0]["url"])
+
     def test_yodha_excludes_stale_url_when_detail_api_is_rate_limited(self):
         class FakeResponse:
             headers = {}
