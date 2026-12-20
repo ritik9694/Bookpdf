@@ -409,7 +409,11 @@ class YodhaDetailRefreshTests(unittest.TestCase):
                         "id": "video-{}".format(i),
                         "Title": "Lesson {}".format(i),
                         "material_type": "VIDEO",
-                        "download_link": "https://appx-transcoded-videos-mcdn.akamai.net.in/videos/old-{0}/master.m3u8".format(i),
+                        "download_link": (
+                            "https://appx-recordings-mcdn.akamai.net.in/drm/old-{0}/720p/drm-hls/master.m3u8.m3u8".format(i)
+                            if i % 2 else
+                            "https://appx-transcoded-videos-mcdn.akamai.net.in/videos/old-{0}/master.m3u8".format(i)
+                        ),
                     } for i in range(10)]
                     return FakeResponse({"data": rows})
                 if url.endswith("/get/fetchVideoDetailsById"):
