@@ -382,3 +382,77 @@ def decode_mgconcept(payload: dict[str, str]):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("studio_api:app", host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), reload=False)
+
+
+# HLS diagnostics are deliberately restricted to known course CDNs. This is not
+# a general-purpose URL fetch/proxy endpoint.
+class HLSProbeIn(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=6)
+
+_HLS_HOSTS = {"appx-transcoded-videos-mcdn.akamai.net.in", "transcoded-videos-v2.classx.co.in"}
+
+def _hls_fetch(url: str) -> tuple[int, str, bytes]:
+    import requests
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in _HLS_HOSTS or parsed.port not in (None, 443):
+        raise ValueError("Only approved HTTPS course CDN URLs are allowed.")
+    if parsed.username or parsed.password:
+        raise ValueError("Credentials in URLs are not allowed.")
+    response = requests.get(url, headers={"User-Agent": "Mozilla/5.0 Bookpdf-HLS-Diagnostic", "Accept": "*/*"},
+                            timeout=(5, 10), stream=True, allow_redirects=False)
+    try:
+        body = bytearray()
+        for chunk in response.iter_content(8192):
+            body.extend(chunk)
+            if len(body) > 65536:
+                break
+        return response.status_code, response.headers.get("Content-Type", ""), bytes(body[:65536])
+    finally:
+        response.close()
+
+@app.post("/api/diagnostics/hls")
+def diagnose_hls(payload: HLSProbeIn):
+    from urllib.parse import urlparse, urljoin
+    results = []
+    for raw in payload.urls:
+        try:
+            parsed = urlparse(raw)
+            if parsed.scheme != "https" or parsed.hostname not in _HLS_HOSTS or parsed.port not in (None, 443):
+                raise ValueError("URL host is not on the approved CDN allowlist.")
+            status, ctype, body = _hls_fetch(raw)
+            text_body = body.decode("utf-8", "replace")
+            is_playlist = text_body.lstrip("\ufeff \r\n").startswith("#EXTM3U")
+            row = {"url": parsed.scheme + "://" + parsed.netloc + parsed.path, "http_status": status,
+                   "content_type": ctype, "playlist": is_playlist, "bytes_sampled": len(body)}
+            if status == 200 and is_playlist:
+                refs = [line.strip() for line in text_body.splitlines()
+                        if line.strip() and not line.lstrip().startswith("#")]
+                if refs:
+                    child_url = urljoin(raw, refs[0])
+                    cp = urlparse(child_url)
+                    if cp.hostname not in _HLS_HOSTS or cp.scheme != "https":
+                        row["child"] = "blocked: playlist references a non-approved host"
+                    else:
+                        cs, ct, cb = _hls_fetch(child_url)
+                        child_text = cb.decode("utf-8", "replace")
+                        child_playlist = child_text.lstrip("\ufeff \r\n").startswith("#EXTM3U")
+                        row["child"] = {"http_status": cs, "content_type": ct, "playlist": child_playlist}
+                        if cs == 200 and child_playlist:
+                            segs = [line.strip() for line in child_text.splitlines()
+                                    if line.strip() and not line.lstrip().startswith("#")]
+                            if segs:
+                                seg_url = urljoin(child_url, segs[0])
+                                sp = urlparse(seg_url)
+                                if sp.hostname not in _HLS_HOSTS or sp.scheme != "https":
+                                    row["first_segment"] = "blocked: segment references a non-approved host"
+                                else:
+                                    ss, st, sb = _hls_fetch(seg_url)
+                                    row["first_segment"] = {"http_status": ss, "content_type": st,
+                                                            "bytes_sampled": len(sb)}
+            elif status == 200:
+                row["body_preview"] = text_body[:160].replace("\n", " ")
+            results.append(row)
+        except Exception as exc:
+            results.append({"url": raw.split("?")[0], "error": str(exc)[:200]})
+    return {"results": results, "note": "A sampled playlist/segment check; signed query values are not returned."}
