@@ -395,6 +395,15 @@ class StudioApiTests(unittest.TestCase):
                 "https://transcoded-recordings.classx.co.in/drm/license/master.m3u8"
             )
 
+    def test_hls_child_url_preserves_live_session_query_parameters(self):
+        live = ("https://liveclasses-so.classx.co.in/live/master.m3u8"
+                "?starttime_epoch=1783309041&endtime_epoch=1783395441&mode=4&timeshift=1")
+        child = studio_api._hls_child_url(live, "segments/index.m3u8")
+        self.assertIn("starttime_epoch=1783309041", child)
+        self.assertIn("endtime_epoch=1783395441", child)
+        self.assertIn("mode=4", child)
+        self.assertIn("timeshift=1", child)
+
     def test_hls_proxy_preserves_edge_cache_token_for_relative_children(self):
         import requests
         from urllib.parse import parse_qs, urlparse
