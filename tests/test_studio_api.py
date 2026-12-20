@@ -386,6 +386,40 @@ class StudioApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertTrue(response.json()["results"][0]["playlist"])
 
+    def test_transcoded_recordings_allows_non_drm_videos_but_blocks_drm_paths(self):
+        safe = "https://transcoded-recordings.classx.co.in/videos/yodhaapp-data/65410/master.m3u8"
+        parsed = studio_api._validate_hls_proxy_url(safe)
+        self.assertEqual(parsed.hostname, "transcoded-recordings.classx.co.in")
+        with self.assertRaises(ValueError):
+            studio_api._validate_hls_proxy_url(
+                "https://transcoded-recordings.classx.co.in/drm/license/master.m3u8"
+            )
+
+    def test_hls_proxy_preserves_edge_cache_token_for_relative_children(self):
+        import requests
+        from urllib.parse import parse_qs, urlparse
+
+        token = "edge-cache-token=URLPrefix=aHR0cHM6Ly9leGFtcGxlL3ZpZGVvcw~Expires=1797788056~Signature=abc"
+        master = "https://transcoded-videos.classx.co.in/videos/yodhaapp-data/master.m3u8?" + token
+
+        class FakeUpstream:
+            status_code = 200
+            headers = {"Content-Type": "application/vnd.apple.mpegurl"}
+            def iter_content(self, _size):
+                yield b"#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=800000\\n720p/index.m3u8\\n"
+            def close(self):
+                pass
+
+        with patch.object(requests, "get", return_value=FakeUpstream()):
+            response = studio_api.proxy_hls(master)
+
+        self.assertEqual(response.status_code, 200)
+        rewritten = response.body.decode()
+        encoded_child = rewritten.splitlines()[-1].split("url=", 1)[1]
+        child_url = parse_qs("url=" + encoded_child)["url"][0]
+        child_query = urlparse(child_url).query
+        self.assertIn(token, child_query)
+
 
 
 class YodhaDetailRefreshTests(unittest.TestCase):
