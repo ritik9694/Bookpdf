@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -659,6 +660,10 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
     warnings: List[str] = []
     items: List[Dict[str, Any]] = []
     seen_urls = set()
+    # Keep one HLS URL per underlying video: prefer the highest available
+    # rendition and discard duplicate bitrate-query variants.
+    seen_media: Dict[str, tuple[int, int]] = {}
+    quality_rank = {"240p": 240, "360p": 360, "480p": 480, "720p": 720, "1080p": 1080}
     seen_folders = set()
     folder_queue = [("-1", "")]
     folder_count = 0
@@ -679,7 +684,35 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
     def add_media(name: str, raw: Any, kind: str, subject: str = "", topic: str = "",
                    faculty: str = "", sequence: int = 0) -> None:
         link = _decrypt_appx(raw)
-        if not link or link in seen_urls:
+        if not link:
+            return
+        parsed = urlparse(link)
+        path = parsed.path
+        quality_match = re.search(r"/(240p|360p|480p|720p|1080p)/", path, re.I)
+        if kind == "video" and quality_match and path.lower().endswith(".m3u8"):
+            quality = quality_match.group(1).lower()
+            media_key = parsed.netloc.lower() + re.sub(
+                r"/(240p|360p|480p|720p|1080p)/", "/{quality}/", path, flags=re.I
+            )
+            candidate = (quality_rank.get(quality, 0), 1 if not parsed.query else 0)
+            existing = seen_media.get(media_key)
+            if existing is not None:
+                index = existing[1]
+                current_url = items[index]["url"]
+                current_query_penalty = 1 if "?" in current_url else 0
+                if (candidate[0], candidate[1]) > (existing[0], 1 - current_query_penalty):
+                    items[index]["url"] = link
+                    seen_media[media_key] = (candidate[0], index)
+                return
+            if link in seen_urls:
+                return
+            seen_urls.add(link)
+            _item(items, name, link, kind, subject=subject, topic=topic,
+                  faculty=faculty, sequence=sequence)
+            if items:
+                seen_media[media_key] = (candidate[0], len(items) - 1)
+            return
+        if link in seen_urls:
             return
         seen_urls.add(link)
         _item(items, name, link, kind, subject=subject, topic=topic,
