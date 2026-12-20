@@ -411,7 +411,7 @@ class StudioApiTests(unittest.TestCase):
                 pass
 
         with patch.object(requests, "get", return_value=FakeUpstream()):
-            response = studio_api.proxy_hls(master)
+            response = studio_api.proxy_hls(master, None)
 
         self.assertEqual(response.status_code, 200)
         rewritten = response.body.decode()
