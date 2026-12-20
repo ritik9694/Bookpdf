@@ -395,6 +395,13 @@ class StudioApiTests(unittest.TestCase):
                 "https://transcoded-recordings.classx.co.in/drm/license/master.m3u8"
             )
 
+    def test_hls_proxy_route_blocks_drm_recording_path(self):
+        response = self.client.get("/api/proxy/hls", params={
+            "url": "https://transcoded-recordings.classx.co.in/drm/license/master.m3u8"
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("approved HTTPS", response.text)
+
     def test_hls_child_url_preserves_live_session_query_parameters(self):
         live = ("https://liveclasses-so.classx.co.in/live/master.m3u8"
                 "?starttime_epoch=1783309041&endtime_epoch=1783395441&mode=4&timeshift=1")
@@ -420,10 +427,10 @@ class StudioApiTests(unittest.TestCase):
                 pass
 
         with patch.object(requests, "get", return_value=FakeUpstream()):
-            response = studio_api.proxy_hls(master, None)
+            response = self.client.get("/api/proxy/hls", params={"url": master})
 
         self.assertEqual(response.status_code, 200)
-        rewritten = response.body.decode()
+        rewritten = response.text
         encoded_child = rewritten.splitlines()[-1].split("url=", 1)[1]
         child_url = parse_qs("url=" + encoded_child)["url"][0]
         child_query = urlparse(child_url).query
