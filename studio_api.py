@@ -486,7 +486,6 @@ def _validate_hls_proxy_url(raw: str):
     return parsed
 
 
-@app.get("/api/proxy/hls")
 def _hls_child_url(base_url: str, target: str) -> str:
     """Resolve HLS children and retain same-host signed/session query parameters."""
     from urllib.parse import urljoin, urlparse
@@ -504,6 +503,7 @@ def _hls_child_url(base_url: str, target: str) -> str:
     return absolute
 
 
+@app.get("/api/proxy/hls")
 def proxy_hls(url: str, range_header: Optional[str] = Header(default=None, alias="Range")):
     """Same-origin, allowlisted HLS proxy for CDNs that omit browser CORS headers."""
     import requests
