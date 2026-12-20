@@ -382,6 +382,59 @@ class YodhaDetailRefreshTests(unittest.TestCase):
 
         self.assertEqual(studio_provider_adapters._yodha_retry_after(MissingHeader(), 1), 4.0)
 
+        class LongRetry:
+            headers = {"Retry-After": "240"}
+
+        self.assertEqual(studio_provider_adapters._yodha_retry_after(LongRetry(), 0), 180.0)
+
+    def test_yodha_detail_lookup_recovers_after_transient_429(self):
+        class FakeResponse:
+            headers = {}
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self.payload = payload
+            def json(self):
+                return self.payload
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+                self.detail_calls = 0
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/coursenew_by_idv2"):
+                    return FakeResponse(200, {"data": []})
+                if url.endswith("/get/folder_contentsv3"):
+                    if params.get("start") != "0":
+                        return FakeResponse(200, {"data": []})
+                    return FakeResponse(200, {"data": [{
+                        "id": "video-429", "Title": "Permutation Part 01",
+                        "material_type": "VIDEO",
+                        "download_link": "https://appx-transcoded-videos-mcdn.akamai.net.in/videos/old/master.m3u8"
+                    }]})
+                if url.endswith("/get/fetchVideoDetailsById"):
+                    self.detail_calls += 1
+                    if self.detail_calls <= 2:
+                        return FakeResponse(429, {"message": "rate limited"})
+                    return FakeResponse(200, {"data": {
+                        "Title": "Permutation Part 01",
+                        "download_link": "https://appx-transcoded-videos-mcdn.akamai.net.in/videos/refreshed/master.m3u8"
+                    }})
+                raise AssertionError("Unexpected Yodha endpoint: " + url)
+
+        fake = FakeSession()
+        row = studio_provider_adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=fake,
+            user_id="user-1", token="test-token",
+            extra={"base": "https://yodha.example.in", "provider_config": {}},
+        )
+        with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
+            result = studio_provider_adapters._yodha_folder_extract(row, "batch-1", "Test batch")
+        self.assertEqual(fake.detail_calls, 3)
+        self.assertEqual(len(result["items"]), 1)
+        self.assertIn("/videos/refreshed/", result["items"][0]["url"])
+        self.assertFalse(any("remained rate-limited" in warning for warning in result["warnings"]))
+
     def test_yodha_refreshes_more_than_eight_stale_video_rows(self):
         class FakeResponse:
             status_code = 200
