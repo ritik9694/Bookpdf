@@ -602,6 +602,52 @@ class YodhaDetailRefreshTests(unittest.TestCase):
         self.assertTrue(studio_provider_adapters._edge_cache_url_expired(static_expired))
         self.assertFalse(studio_provider_adapters._edge_cache_url_expired(static_fresh))
 
+    def test_yodha_refreshes_dead_static_db_host_to_current_mp4_host(self):
+        class FakeResponse:
+            status_code = 200
+            headers = {}
+            def __init__(self, payload): self.payload = payload
+            def json(self): return self.payload
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+                self.detail_calls = 0
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/coursenew_by_idv2"):
+                    return FakeResponse({"data": []})
+                if url.endswith("/get/folder_contentsv3"):
+                    if params.get("start") != "0":
+                        return FakeResponse({"data": []})
+                    return FakeResponse({"data": [{
+                        "id": "static-db-404", "Title": "Old static DB lesson",
+                        "material_type": "VIDEO",
+                        "download_link": "https://static-db.appx.co.in/uploadvideo2/old.mp4?URLPrefix=x&Expires=9999999999&Signature=old"
+                    }]})
+                if url.endswith("/get/fetchVideoDetailsById"):
+                    self.detail_calls += 1
+                    return FakeResponse({"data": {
+                        "Title": "Old static DB lesson",
+                        "download_link": "https://static-db.appx.co.in/uploadvideo2/refreshed.mp4?URLPrefix=x&Expires=9999999999&Signature=still-old-host",
+                        "download_links": [{
+                            "url": "https://appx-content-v2.classx.co.in/uploadvideo2/2026-12-20/yodhaapp_db/refreshed.mp4"
+                        }]
+                    }})
+                raise AssertionError("Unexpected Yodha endpoint: " + url)
+
+        fake = FakeSession()
+        row = studio_provider_adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=fake,
+            user_id="user-1", token="test-token",
+            extra={"base": "https://yodha.example.in", "provider_config": {}},
+        )
+        with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
+            result = studio_provider_adapters._yodha_folder_extract(row, "batch-1", "Test batch")
+        self.assertEqual(fake.detail_calls, 1)
+        self.assertEqual(len(result["items"]), 1)
+        self.assertIn("appx-content-v2.classx.co.in", result["items"][0]["url"])
+
     def test_yodha_refreshes_short_lived_legacy_classx_url(self):
         class FakeResponse:
             status_code = 200
