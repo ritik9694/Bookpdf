@@ -379,11 +379,6 @@ def decode_mgconcept(payload: dict[str, str]):
         raise HTTPException(400, "Payload invalid hai ya MGConcept format se match nahi karta.")
 
 
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run("studio_api:app", host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), reload=False)
-
-
 # HLS diagnostics are deliberately restricted to known course CDNs. This is not
 # a general-purpose URL fetch/proxy endpoint.
 class HLSProbeIn(BaseModel):
@@ -455,4 +450,6 @@ def diagnose_hls(payload: HLSProbeIn):
             results.append(row)
         except Exception as exc:
             results.append({"url": raw.split("?")[0], "error": str(exc)[:200]})
-    return {"results": results, "note": "A sampled playlist/segment check; signed query values are not returned."}
+    return {"results": results, "note": "A sampled playlist/segment check; signed query values are not returned."}\n\n\nif __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("studio_api:app", host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), reload=False)
