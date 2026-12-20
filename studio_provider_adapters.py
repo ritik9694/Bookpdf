@@ -769,14 +769,16 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     sequence = video_count
                     if not node_id:
                         continue
-                    # Some AppX tenants include encrypted media fields in the
-                    # folder row itself. Decode these with the same proven AppX
-                    # AES-CBC decoder before making another API request.
-                    before_node_links = len(items)
-                    for field in ("download_link", "downloadLink", "file_link", "fileLink", "video_url", "videoUrl", "video_link", "videoLink", "embed_url", "embedUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "download_url", "downloadUrl", "lesson_url", "encrypted_url", "encryptedUrl", "url", "link"):
+                    # Folder rows can contain stale CDN URLs. For the known
+                    # legacy Yodha Akamai host, ask the detail endpoint for a
+                    # refreshed URL first; only fall back to the folder URL if
+                    # the detail response has no usable alternate host.
+                    direct_raw = []
+                    direct_fields = ("download_link", "downloadLink", "file_link", "fileLink", "video_url", "videoUrl", "video_link", "videoLink", "embed_url", "embedUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "download_url", "downloadUrl", "lesson_url", "encrypted_url", "encryptedUrl", "url", "link")
+                    for field in direct_fields:
                         raw = _appx_value(node, field)
                         if raw:
-                            add_media(name, raw, "video", subject=parent_name, topic=name, faculty=faculty, sequence=sequence)
+                            direct_raw.append(raw)
                     node_links = _appx_value(node, "download_links", "downloadLinks")
                     if isinstance(node_links, list):
                         for entry in node_links:
@@ -784,20 +786,37 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                 for field in ("path", "backup_url", "backup_url2", "download_link", "downloadLink", "file_link", "video_url", "videoUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "url", "link"):
                                     raw = _appx_value(entry, field)
                                     if raw:
-                                        add_media(name, raw, "video", subject=parent_name, topic=name, faculty=faculty, sequence=sequence)
+                                        direct_raw.append(raw)
 
-                    # Folder rows often already carry the decrypted media URL.
-                    # Do not make a redundant detail request when we have it.
-                    if len(items) > before_node_links:
-                        continue
-                    # Once AppX starts rate-limiting detail lookups, stop probing
-                    # every remaining video. A 429 is a provider throttle, not a
-                    # reason to spend minutes retrying the same endpoint.
+                    direct_urls = [_decrypt_appx(raw) for raw in direct_raw]
+                    stale_yodha_host = any(
+                        urlparse(url).hostname == "appx-transcoded-videos-mcdn.akamai.net.in"
+                        for url in direct_urls if url
+                    )
+                    before_node_links = len(items)
+                    if not stale_yodha_host:
+                        for raw in direct_raw:
+                            add_media(name, raw, "video", subject=parent_name,
+                                      topic=name, faculty=faculty, sequence=sequence)
+                        # Healthy folder-row URLs remain the preferred fast path.
+                        if len(items) > before_node_links:
+                            continue
+
+                    # A stale Akamai URL warrants one targeted detail lookup.
+                    # The global cap and 429 stop remain in place to protect the API.
                     if detail_rate_limited:
+                        if stale_yodha_host:
+                            for raw in direct_raw:
+                                add_media(name, raw, "video", subject=parent_name,
+                                          topic=name, faculty=faculty, sequence=sequence)
                         continue
                     if detail_lookup_count >= max_detail_lookups:
                         if not any("detail lookup limit" in warning.lower() for warning in warnings):
                             warnings.append("Stopped after 8 Yodha video-detail lookups to avoid provider throttling; remaining folder rows were scanned for direct URLs.")
+                        if stale_yodha_host:
+                            for raw in direct_raw:
+                                add_media(name, raw, "video", subject=parent_name,
+                                          topic=name, faculty=faculty, sequence=sequence)
                         continue
                     try:
                         detail_lookup_count += 1
@@ -810,6 +829,10 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         if video_response.status_code == 429:
                             detail_rate_limited = True
                             warnings.append("Yodha video detail API rate-limited this session (HTTP 429); skipped remaining detail lookups and kept folder-row URLs.")
+                            if stale_yodha_host:
+                                for raw in direct_raw:
+                                    add_media(name, raw, "video", subject=parent_name,
+                                              topic=name, faculty=faculty, sequence=sequence)
                             continue
                         video_payload = _json(video_response, "Yodha video details")
                         detail = video_payload.get("data") or video_payload.get("result") or {}
@@ -818,11 +841,11 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         if not isinstance(detail, dict):
                             detail = {}
                         detail_name = str(_appx_value(detail, "Title", "title", "name") or name)
-                        for field in ("download_link", "downloadLink", "file_link", "fileLink", "video_url", "videoUrl", "video_link", "videoLink", "embed_url", "embedUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "download_url", "downloadUrl", "lesson_url", "encrypted_url", "encryptedUrl", "url", "link"):
+                        detail_raw = []
+                        for field in direct_fields:
                             raw = _appx_value(detail, field)
                             if raw:
-                                add_media(detail_name, raw, "video",
-                                          subject=parent_name, topic=name, faculty=faculty, sequence=sequence)
+                                detail_raw.append(raw)
                         links = _appx_value(detail, "download_links", "downloadLinks")
                         if isinstance(links, list):
                             for entry in links:
@@ -830,10 +853,31 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                     for field in ("path", "backup_url", "backup_url2", "url"):
                                         raw = _appx_value(entry, field)
                                         if raw:
-                                            add_media(detail_name, raw, "video",
-                                                      subject=parent_name, topic=name,
-                                                      faculty=faculty, sequence=sequence)
+                                            detail_raw.append(raw)
+
+                        fresh_detail_count = 0
+                        for raw in detail_raw:
+                            decoded = _decrypt_appx(raw)
+                            if not decoded:
+                                continue
+                            # For stale Akamai rows, accept only a genuinely
+                            # different CDN host as a refresh, not the same dead URL.
+                            if stale_yodha_host and urlparse(decoded).hostname == "appx-transcoded-videos-mcdn.akamai.net.in":
+                                continue
+                            before_detail = len(items)
+                            add_media(detail_name, raw, "video", subject=parent_name,
+                                      topic=name, faculty=faculty, sequence=sequence)
+                            fresh_detail_count += max(0, len(items) - before_detail)
+
+                        if stale_yodha_host and fresh_detail_count == 0:
+                            for raw in direct_raw:
+                                add_media(name, raw, "video", subject=parent_name,
+                                          topic=name, faculty=faculty, sequence=sequence)
                     except Exception as exc:
+                        if stale_yodha_host:
+                            for raw in direct_raw:
+                                add_media(name, raw, "video", subject=parent_name,
+                                          topic=name, faculty=faculty, sequence=sequence)
                         warnings.append("Video {} detail failed: {}".format(
                             node_id[:50], str(exc)[:100]))
                     continue
