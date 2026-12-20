@@ -387,6 +387,7 @@ class HLSProbeIn(BaseModel):
 _HLS_HOSTS = {
     "appx-transcoded-videos-mcdn.akamai.net.in",
     "transcoded-videos.classx.co.in",
+    "transcoded-recordings.classx.co.in",
     "transcoded-videos-v2.classx.co.in",
     "transcoded-videos-legacy.classx.co.in",
     "appx-recordings-mcdn.akamai.net.in",
@@ -419,9 +420,7 @@ def diagnose_hls(payload: HLSProbeIn):
     results = []
     for raw in payload.urls:
         try:
-            parsed = urlparse(raw)
-            if parsed.scheme != "https" or parsed.hostname not in _HLS_HOSTS or parsed.port not in (None, 443):
-                raise ValueError("URL host is not on the approved CDN allowlist.")
+            parsed = _validate_hls_proxy_url(raw)
             status, ctype, body = _hls_fetch(raw)
             text_body = body.decode("utf-8", "replace")
             is_playlist = text_body.lstrip("\ufeff \r\n").startswith("#EXTM3U")
@@ -488,6 +487,22 @@ def _validate_hls_proxy_url(raw: str):
 
 
 @app.get("/api/proxy/hls")
+def _hls_child_url(base_url: str, target: str) -> str:
+    """Resolve an HLS child reference and retain same-host edge authorization."""
+    from urllib.parse import urljoin, urlparse
+    absolute = urljoin(base_url, target.strip())
+    base = urlparse(base_url)
+    child = urlparse(absolute)
+    if base.hostname == child.hostname:
+        token = next((part for part in base.query.split("&")
+                      if part.partition("=")[0] == "edge-cache-token"), "")
+        child_has_token = any(part.partition("=")[0] == "edge-cache-token"
+                              for part in child.query.split("&"))
+        if token and not child_has_token:
+            absolute += ("&" if child.query else "?") + token
+    return absolute
+
+
 def proxy_hls(url: str, range_header: Optional[str] = Header(default=None, alias="Range")):
     """Same-origin, allowlisted HLS proxy for CDNs that omit browser CORS headers."""
     import requests
@@ -530,7 +545,7 @@ def proxy_hls(url: str, range_header: Optional[str] = Header(default=None, alias
                 return Response(status_code=502, content="CDN response is not a valid HLS playlist.")
 
             def proxied(target: str) -> str:
-                absolute = urljoin(url, target.strip())
+                absolute = _hls_child_url(url, target)
                 _validate_hls_proxy_url(absolute)
                 return "/api/proxy/hls?url=" + quote(absolute, safe="")
 
