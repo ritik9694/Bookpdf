@@ -669,18 +669,24 @@ def batches(session_id: str) -> List[Dict[str, str]]:
 
 
 def _edge_cache_url_expired(url: str, safety_seconds: int = 90) -> bool:
-    """Detect expired/malformed ClassX edge tokens without refreshing healthy URLs."""
+    """Detect expired signed Yodha media URLs without refreshing healthy links."""
     parsed = urlparse(str(url or ""))
     if parsed.hostname not in {
         "transcoded-videos.classx.co.in",
         "transcoded-videos-legacy.classx.co.in",
+        "transcoded-recordings.classx.co.in",
+        "static-db.appx.co.in",
+        "static-db-v2.appx.co.in",
+        "static-db-v3.appx.co.in",
     }:
         return False
-    token = next((part.partition("=")[2] for part in parsed.query.split("&")
-                  if part.partition("=")[0] == "edge-cache-token"), "")
-    if not token:
+    if parsed.hostname == "transcoded-recordings.classx.co.in" and parsed.path.startswith("/drm/"):
         return False
-    match = re.search(r"(?:^|~)Expires=(\d+)(?:~|$)", token)
+    parts = [part for part in parsed.query.split("&") if part]
+    signed = any(part.partition("=")[0] in ("edge-cache-token", "Signature") for part in parts)
+    match = re.search(r"(?:^|[&~])Expires=(\d+)(?:[&~]|$)", parsed.query)
+    if not signed and not match:
+        return False
     if not match:
         return True
     try:
