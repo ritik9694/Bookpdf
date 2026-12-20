@@ -11,23 +11,37 @@ function parse(){let n=0;$("#source").value.split(/\r?\n/).forEach(line=>{line=l
 function view(v){Array.from(document.querySelectorAll(".view")).forEach(x=>x.classList.toggle("active",x.id===v));Array.from(document.querySelectorAll("nav button")).forEach(x=>x.classList.toggle("active",x.dataset.view===v));$("#title").textContent=({overview:"Overview",batch:"Batch Extractor",telegram:"Telegram Bot",cipher:"Cipher Lab",providers:"Provider Adapters",export:"Export & Commands"})[v];$("#side").classList.remove("open")}
 $$("nav button").forEach(b=>b.onclick=()=>view(b.dataset.view));$$("[data-go]").forEach(b=>b.onclick=()=>view(b.dataset.go));$("#menu").onclick=()=>$("#side").classList.toggle("open");
 $("#parse").onclick=parse;$("#clearSource").onclick=()=>$("#source").value="";$("#filter").onchange=update;$("#search").oninput=update;
-let activeHls=null, playerAttempt=0, playerCandidates=[];
-function closePlayer(){if(activeHls){activeHls.destroy();activeHls=null}const v=$("#mediaPlayer");if(v){v.pause();v.removeAttribute("src");v.load()}playerAttempt=0;playerCandidates=[];$("#playerModal").hidden=true;$("#playerStatus").textContent=""}
+let activeHls=null, playerAttempt=0, playerCandidates=[], playerSkippedDrm=0;
+function closePlayer(){if(activeHls){activeHls.destroy();activeHls=null}const v=$("#mediaPlayer");if(v){v.pause();v.removeAttribute("src");v.load()}playerAttempt=0;playerCandidates=[];playerSkippedDrm=0;$("#playerModal").hidden=true;$("#playerStatus").textContent=""}
 function qualityOf(url){const m=String(url||"").match(/\/(240|360|480|720|1080)p\//i);return m?Number(m[1]):0}
-function renditionKey(x){return [x.subject||"",x.topic||"",x.name||"",String(x.url||"").replace(/\/(?:240|360|480|720|1080)p\//i,"/{quality}p/").replace(/[?&]bitrate=[^&]*/ig,"").replace(/[?&]$/,"")].join("|")}
+function renditionKey(x){
+ const name=String(x.name||"").trim().toLowerCase().replace(/\s+/g," ");
+ if(!name)return [x.subject||"",x.topic||"",x.url||""].join("|");
+ return [String(x.subject||"").trim().toLowerCase(),String(x.topic||"").trim().toLowerCase(),name].join("|");
+}
+function sourceRank(url){
+ const host=(()=>{try{return new URL(url).hostname.toLowerCase()}catch(e){return ""}})();
+ if(host==="transcoded-videos-v2.classx.co.in")return 0;
+ if(host==="transcoded-videos-legacy.classx.co.in")return 1;
+ if(host==="appx-transcoded-videos-mcdn.akamai.net.in")return 2;
+ if(host==="liveclasses-so.classx.co.in")return 4;
+ if(host==="appx-recordings-mcdn.akamai.net.in")return 5;
+ return 3;
+}
 function candidatesFor(item){
  const key=renditionKey(item), found=items.filter(x=>x.type==="video"&&renditionKey(x)===key);
  const unique=[...new Map(found.map(x=>[x.url,x])).values()];
- const rank=q=>q===720?0:q===480?1:q===360?2:q===240?3:q===0?4:5;
- unique.sort((a,b)=>rank(qualityOf(a.url))-rank(qualityOf(b.url))||qualityOf(b.url)-qualityOf(a.url));
- const selected=unique.filter(x=>qualityOf(x.url)===0||qualityOf(x.url)<=720);
- return (selected.length?selected:unique).map(x=>x.url);
+ playerSkippedDrm=unique.filter(x=>/appx-recordings-mcdn\.akamai\.net\.in\/drm\//i.test(x.url)).length;
+ const playable=unique.filter(x=>!/appx-recordings-mcdn\.akamai\.net\.in\/drm\//i.test(x.url));
+ const rank=q=>q===720?0:q===480?1:q===360?2:q===240?3:q===1080?4:q===0?5:6;
+ playable.sort((a,b)=>sourceRank(a.url)-sourceRank(b.url)||rank(qualityOf(a.url))-rank(qualityOf(b.url))||qualityOf(b.url)-qualityOf(a.url));
+ return playable.map(x=>x.url);
 }
 function playItem(index){
  const item=items[index];if(!item||item.type!=="video")return;
  const modal=$("#playerModal"),video=$("#mediaPlayer"),status=$("#playerStatus");
  closePlayer();modal.hidden=false;$("#playerTitle").textContent=item.name||"Video preview";
- playerCandidates=candidatesFor(item);if(!playerCandidates.length)playerCandidates=[item.url];
+ playerCandidates=candidatesFor(item);if(!playerCandidates.length){status.textContent=playerSkippedDrm?"Only DRM-protected recording URL(s) found; this player has no configured DRM license.":"No usable video source found.";return}
  playerAttempt=0;loadPlayerCandidate();
 }
 function hlsProxyUrl(url){return "/api/proxy/hls?url="+encodeURIComponent(url)}
@@ -39,7 +53,7 @@ function loadPlayerCandidate(){
  const q=qualityOf(url);status.textContent="Trying "+(q?q+"p":"original")+" · "+(playerAttempt+1)+"/"+playerCandidates.length+"…";
  const retry=reason=>{
   if(playerAttempt+1<playerCandidates.length){playerAttempt++;status.textContent=(reason||"Rendition unavailable")+" · trying "+(qualityOf(playerCandidates[playerAttempt])||"original")+"p fallback…";loadPlayerCandidate()}
-  else status.textContent="Playback failed: "+(reason||"CDN stream unavailable")+". Tried "+playerCandidates.length+" rendition(s); URL may be missing, expired or blocked by CDN.";
+  else status.textContent="Playback failed: "+(reason||"CDN stream unavailable")+". Tried "+playerCandidates.length+" source(s)."+(playerSkippedDrm?" "+playerSkippedDrm+" DRM-protected recording source(s) were skipped because no license is configured.":"")+" URLs may be missing, expired or blocked by CDN.";
  };
  if(/\.m3u8(?:\?|$)/i.test(url)){
   if(window.Hls&&Hls.isSupported()){
