@@ -369,6 +369,24 @@ class StudioApiTests(unittest.TestCase):
         self.assertEqual(response.json()["decoded"], "https://cdn.example.in/video.m3u8")
 
 
+    def test_classx_transcoded_hls_hosts_are_allowed_for_diagnostics_and_proxy(self):
+        hosts = (
+            "transcoded-videos.classx.co.in",
+            "transcoded-videos-v2.classx.co.in",
+        )
+        for host in hosts:
+            url = "https://" + host + "/videos/yodhaapp-data/1525537-1734776634/hls-207090/720p/master.m3u8"
+            parsed = studio_api._validate_hls_proxy_url(url)
+            self.assertEqual(parsed.hostname, host)
+
+            with patch.object(studio_api, "_hls_fetch",
+                              return_value=(200, "application/vnd.apple.mpegurl",
+                                            b"#EXTM3U\\n#EXT-X-ENDLIST\\n")):
+                response = self.client.post("/api/diagnostics/hls", json={"urls": [url]})
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.json()["results"][0]["playlist"])
+
+
 
 class YodhaDetailRefreshTests(unittest.TestCase):
     def test_retry_after_is_bounded_and_falls_back_to_backoff(self):
