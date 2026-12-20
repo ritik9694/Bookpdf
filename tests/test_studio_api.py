@@ -494,5 +494,48 @@ class YodhaDetailRefreshTests(unittest.TestCase):
                              for warning in result["warnings"]))
 
 
+
+    def test_yodha_excludes_stale_url_when_detail_api_is_rate_limited(self):
+        class FakeResponse:
+            headers = {}
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self.payload = payload
+            def json(self):
+                return self.payload
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+                self.detail_calls = 0
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/coursenew_by_idv2"):
+                    return FakeResponse(200, {"data": []})
+                if url.endswith("/get/folder_contentsv3"):
+                    if params.get("start") != "0":
+                        return FakeResponse(200, {"data": []})
+                    return FakeResponse(200, {"data": [{
+                        "id": "race-03", "Title": "RACE lecture - 03 (Questions)",
+                        "material_type": "VIDEO",
+                        "download_link": "https://appx-transcoded-videos-mcdn.akamai.net.in/videos/old/master-7501729.620660875.m3u8"
+                    }]})
+                if url.endswith("/get/fetchVideoDetailsById"):
+                    self.detail_calls += 1
+                    return FakeResponse(429, {"message": "rate limited"})
+                raise AssertionError("Unexpected Yodha endpoint: " + url)
+
+        fake = FakeSession()
+        row = studio_provider_adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=fake,
+            user_id="user-1", token="test-token",
+            extra={"base": "https://yodha.example.in", "provider_config": {}},
+        )
+        with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
+            result = studio_provider_adapters._yodha_folder_extract(row, "batch-1", "Test batch")
+        self.assertEqual(fake.detail_calls, 3)
+        self.assertEqual(result["items"], [])
+        self.assertTrue(any("stale CDN URLs were excluded" in warning for warning in result["warnings"]))
+
 if __name__ == "__main__":
     unittest.main()
