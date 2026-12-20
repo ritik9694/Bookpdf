@@ -386,6 +386,7 @@ class HLSProbeIn(BaseModel):
 
 _HLS_HOSTS = {
     "appx-transcoded-videos-mcdn.akamai.net.in",
+    "transcoded-videos.classx.co.in",
     "transcoded-videos-v2.classx.co.in",
     "transcoded-videos-legacy.classx.co.in",
     "appx-recordings-mcdn.akamai.net.in",
