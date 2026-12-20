@@ -23,7 +23,7 @@ function sourceRank(url){
  const host=(()=>{try{return new URL(url).hostname.toLowerCase()}catch(e){return ""}})();
  // Prefer the direct AppX MP4 when the manifest contains both MP4 and HLS
  // for the same lecture. HLS remains an automatic fallback.
- if(["appxcontent-mcdn.akamai.net.in","appxcontent.kaxa.in","appx-content-v2.classx.co.in"].includes(host))return 0;
+ if(["appxcontent-mcdn.akamai.net.in","appxcontent.kaxa.in","appx-content-v2.classx.co.in","static-db.appx.co.in","static-db-v2.appx.co.in","static-db-v3.appx.co.in"].includes(host))return 0;
  if(host==="appx-transcoded-videos-mcdn.akamai.net.in")return 1;
  if(host==="transcoded-videos-v2.classx.co.in")return 2;
  if(host==="transcoded-videos-legacy.classx.co.in")return 3;
@@ -34,8 +34,9 @@ function sourceRank(url){
 function candidatesFor(item){
  const key=renditionKey(item), found=items.filter(x=>x.type==="video"&&renditionKey(x)===key);
  const unique=[...new Map(found.map(x=>[x.url,x])).values()];
- playerSkippedDrm=unique.filter(x=>/appx-recordings-mcdn\.akamai\.net\.in\/drm\//i.test(x.url)).length;
- const playable=unique.filter(x=>!/appx-recordings-mcdn\.akamai\.net\.in\/drm\//i.test(x.url));
+ const drmRecording=/^(?:https:\/\/)?(?:appx-recordings-mcdn\.akamai\.net\.in|transcoded-recordings\.classx\.co\.in)\/drm\//i;
+ playerSkippedDrm=unique.filter(x=>drmRecording.test(x.url)).length;
+ const playable=unique.filter(x=>!drmRecording.test(x.url));
  const rank=q=>q===720?0:q===480?1:q===360?2:q===240?3:q===1080?4:q===0?5:6;
  playable.sort((a,b)=>sourceRank(a.url)-sourceRank(b.url)||rank(qualityOf(a.url))-rank(qualityOf(b.url))||qualityOf(b.url)-qualityOf(a.url));
  return playable.map(x=>x.url);
