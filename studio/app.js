@@ -82,19 +82,24 @@ function loadPlayerCandidate(){
 
 $("#diagnoseHls").onclick=async()=>{
  const out=$("#hlsDiagnostic"),btn=$("#diagnoseHls");
- const urls=[...new Set((playerCandidates.length?playerCandidates:[]).filter(u=>/\.m3u8(?:\?|$)/i.test(u)))].slice(0,6);
- if(!urls.length){out.hidden=false;out.textContent="No HLS rendition URLs found for this video.";return}
- btn.disabled=true;out.hidden=false;out.textContent="Checking CDN master playlists, child playlists and first segments…";
+ const all=[...new Set(playerCandidates||[])].slice(0,12);
+ const hls=all.filter(u=>/\.m3u8(?:\?|$)/i.test(u)).slice(0,6);
+ const direct=all.filter(u=>!/\.m3u8(?:\?|$)/i.test(u)).slice(0,12);
+ if(!all.length){out.hidden=false;out.textContent="No media source URLs found for this video.";return}
+ btn.disabled=true;out.hidden=false;out.textContent="Checking HLS playlists and direct-media byte ranges…";
+ const sections=[];
  try{
-  const r=await fetch("/api/diagnostics/hls",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({urls})});
-  const d=await r.json();if(!r.ok)throw Error(d.detail||"Diagnostic request failed");
-  out.textContent=(d.results||[]).map((x,i)=>"Rendition "+(i+1)+": "+(x.url||"")+
-   "\nMaster: "+(x.http_status??x.error??"unknown")+
-   (x.playlist===undefined?"":" · HLS playlist: "+x.playlist)+
-   (x.child?"\nChild playlist: "+JSON.stringify(x.child):"")+
-   (x.first_segment?"\nFirst segment: "+JSON.stringify(x.first_segment):"")+
-   (x.body_preview?"\nResponse: "+x.body_preview:"")).join("\n\n")+
-   "\n\nNote: only a small sample is checked; HTTP 200 for the first segment does not guarantee the whole video is intact.";
+  if(hls.length){
+   const r=await fetch("/api/diagnostics/hls",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({urls:hls})});
+   const d=await r.json();if(!r.ok)throw Error(d.detail||"HLS diagnostic failed");
+   sections.push("HLS SOURCES\n"+(d.results||[]).map((x,i)=>"Rendition "+(i+1)+": "+(x.url||"")+"\nMaster: "+(x.http_status??x.error??"unknown")+(x.playlist===undefined?"":" · playlist: "+x.playlist)+(x.child?"\nChild: "+JSON.stringify(x.child):"")+(x.first_segment?"\nFirst segment: "+JSON.stringify(x.first_segment):"")).join("\n\n"));
+  }
+  if(direct.length){
+   const r=await fetch("/api/diagnostics/media",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({urls:direct})});
+   const d=await r.json();if(!r.ok)throw Error(d.detail||"Media diagnostic failed");
+   sections.push("DIRECT MEDIA SOURCES (byte-range probe)\n"+(d.results||[]).map((x,i)=>"Source "+(i+1)+": "+(x.url||"")+"\nHTTP: "+(x.http_status??x.error??"unknown")+" · "+(x.content_type||"")+(x.content_range?"\nRange: "+x.content_range:"")+(x.note?"\n"+x.note:"")).join("\n\n"));
+  }
+  out.textContent=sections.join("\n\n");
  }catch(e){out.textContent="Diagnostic failed: "+e.message}
  finally{btn.disabled=false}
 };
