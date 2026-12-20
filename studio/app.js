@@ -11,10 +11,59 @@ function parse(){let n=0;$("#source").value.split(/\r?\n/).forEach(line=>{line=l
 function view(v){Array.from(document.querySelectorAll(".view")).forEach(x=>x.classList.toggle("active",x.id===v));Array.from(document.querySelectorAll("nav button")).forEach(x=>x.classList.toggle("active",x.dataset.view===v));$("#title").textContent=({overview:"Overview",batch:"Batch Extractor",telegram:"Telegram Bot",cipher:"Cipher Lab",providers:"Provider Adapters",export:"Export & Commands"})[v];$("#side").classList.remove("open")}
 $$("nav button").forEach(b=>b.onclick=()=>view(b.dataset.view));$$("[data-go]").forEach(b=>b.onclick=()=>view(b.dataset.go));$("#menu").onclick=()=>$("#side").classList.toggle("open");
 $("#parse").onclick=parse;$("#clearSource").onclick=()=>$("#source").value="";$("#filter").onchange=update;$("#search").oninput=update;
-let activeHls=null;
-function closePlayer(){if(activeHls){activeHls.destroy();activeHls=null}const v=$("#mediaPlayer");if(v){v.pause();v.removeAttribute("src");v.load()}$("#playerModal").hidden=true;$("#playerStatus").textContent=""}
-function playItem(index){const item=items[index];if(!item||item.type!=="video")return;const modal=$("#playerModal"),video=$("#mediaPlayer"),status=$("#playerStatus");closePlayer();modal.hidden=false;$("#playerTitle").textContent=item.name||"Video preview";status.textContent="Loading stream…";const url=item.url;
-if(/\.m3u8(?:\?|$)/i.test(url)){if(window.Hls&&Hls.isSupported()){activeHls=new Hls({enableWorker:true});activeHls.loadSource(url);activeHls.attachMedia(video);activeHls.on(Hls.Events.MANIFEST_PARSED,()=>{const levels=activeHls.levels||[];const eligible=levels.map((l,i)=>({i,h:Number(l.height)||0})).filter(x=>x.h>0&&x.h<=720);const target=eligible.length?eligible.reduce((a,b)=>b.h>a.h?b:a):levels.map((l,i)=>({i,h:Number(l.height)||0})).filter(x=>x.h>0).reduce((a,b)=>b.h<a.h?b:a,null);if(target){activeHls.autoLevelCapping=target.i;activeHls.startLevel=target.i;}status.textContent="Stream ready · max 720p";video.play().catch(()=>{status.textContent="Stream ready · max 720p · press Play"})});activeHls.on(Hls.Events.ERROR,(_,d)=>{if(d.fatal)status.textContent="Playback failed: "+(d.details||d.type)+" · CDN CORS/token restrictions may block browser playback."})}else if(video.canPlayType("application/vnd.apple.mpegurl")){video.src=url;video.addEventListener("loadedmetadata",()=>{status.textContent="Stream ready";video.play().catch(()=>{status.textContent="Stream ready · press Play"})},{once:true});video.addEventListener("error",()=>{status.textContent="Playback failed · check signed URL or provider access."},{once:true})}else status.textContent="This browser does not support HLS playback."}else{video.src=url;video.addEventListener("canplay",()=>{status.textContent="Ready";video.play().catch(()=>{status.textContent="Ready · press Play"})},{once:true});video.addEventListener("error",()=>{status.textContent="Playback failed · check URL/access."},{once:true})}}
+let activeHls=null, playerAttempt=0, playerCandidates=[];
+function closePlayer(){if(activeHls){activeHls.destroy();activeHls=null}const v=$("#mediaPlayer");if(v){v.pause();v.removeAttribute("src");v.load()}playerAttempt=0;playerCandidates=[];$("#playerModal").hidden=true;$("#playerStatus").textContent=""}
+function qualityOf(url){const m=String(url||"").match(/\\/(240|360|480|720|1080)p\\//i);return m?Number(m[1]):0}
+function renditionKey(x){return [x.subject||"",x.topic||"",x.name||"",String(x.url||"").replace(/\\/(?:240|360|480|720|1080)p\\//i,"/{quality}p/").replace(/[?&]bitrate=[^&]*/ig,"").replace(/[?&]$/,"")].join("|")}
+function candidatesFor(item){
+ const key=renditionKey(item), found=items.filter(x=>x.type==="video"&&renditionKey(x)===key);
+ const unique=[...new Map(found.map(x=>[x.url,x])).values()];
+ const rank=q=>q===720?0:q===480?1:q===360?2:q===240?3:q===0?4:5;
+ unique.sort((a,b)=>rank(qualityOf(a.url))-rank(qualityOf(b.url))||qualityOf(b.url)-qualityOf(a.url));
+ const selected=unique.filter(x=>qualityOf(x.url)===0||qualityOf(x.url)<=720);
+ return (selected.length?selected:unique).map(x=>x.url);
+}
+function playItem(index){
+ const item=items[index];if(!item||item.type!=="video")return;
+ const modal=$("#playerModal"),video=$("#mediaPlayer"),status=$("#playerStatus");
+ closePlayer();modal.hidden=false;$("#playerTitle").textContent=item.name||"Video preview";
+ playerCandidates=candidatesFor(item);if(!playerCandidates.length)playerCandidates=[item.url];
+ playerAttempt=0;loadPlayerCandidate();
+}
+function loadPlayerCandidate(){
+ const video=$("#mediaPlayer"),status=$("#playerStatus"),url=playerCandidates[playerAttempt];
+ if(!url){status.textContent="Playback failed · no usable rendition found.";return}
+ if(activeHls){activeHls.destroy();activeHls=null}
+ video.pause();video.removeAttribute("src");video.load();
+ const q=qualityOf(url);status.textContent="Trying "+(q?q+"p":"original")+" · "+(playerAttempt+1)+"/"+playerCandidates.length+"…";
+ const retry=reason=>{
+  if(playerAttempt+1<playerCandidates.length){playerAttempt++;status.textContent=(reason||"Rendition unavailable")+" · trying "+(qualityOf(playerCandidates[playerAttempt])||"original")+"p fallback…";loadPlayerCandidate()}
+  else status.textContent="Playback failed: "+(reason||"CDN stream unavailable")+". Tried "+playerCandidates.length+" rendition(s); URL may be missing, expired or blocked by CDN.";
+ };
+ if(/\\.m3u8(?:\\?|$)/i.test(url)){
+  if(window.Hls&&Hls.isSupported()){
+   activeHls=new Hls({enableWorker:true});
+   activeHls.loadSource(url);activeHls.attachMedia(video);
+   activeHls.on(Hls.Events.MANIFEST_PARSED,()=>{
+    const levels=activeHls.levels||[];
+    const eligible=levels.map((l,i)=>({i,h:Number(l.height)||0})).filter(x=>x.h>0&&x.h<=720);
+    const target=eligible.length?eligible.reduce((a,b)=>b.h>a.h?b:a):levels.map((l,i)=>({i,h:Number(l.height)||0})).filter(x=>x.h>0).reduce((a,b)=>b.h<a.h?b:a,null);
+    if(target){activeHls.autoLevelCapping=target.i;activeHls.startLevel=target.i}
+    status.textContent="Stream ready · "+(q?q+"p rendition":"adaptive")+" · max 720p";
+    video.play().catch(()=>{status.textContent="Stream ready · press Play"});
+   });
+   activeHls.on(Hls.Events.ERROR,(_,d)=>{if(d.fatal)retry(d.details||d.type||"HLS error")});
+  }else if(video.canPlayType("application/vnd.apple.mpegurl")){
+   video.src=url;
+   video.addEventListener("loadedmetadata",()=>{status.textContent="Stream ready · "+(q?q+"p":"original");video.play().catch(()=>{status.textContent="Stream ready · press Play"})},{once:true});
+   video.addEventListener("error",()=>retry("Native HLS error"),{once:true});
+  }else status.textContent="This browser does not support HLS playback.";
+ }else{
+  video.src=url;
+  video.addEventListener("canplay",()=>{status.textContent="Ready · "+(q?q+"p":"original");video.play().catch(()=>{status.textContent="Ready · press Play"})},{once:true});
+  video.addEventListener("error",()=>retry("Media URL error"),{once:true});
+ }
+}
 $("#playerClose").onclick=closePlayer;$("#playerModal").addEventListener("click",e=>{if(e.target===$("#playerModal"))closePlayer()});
 $("#rows").onclick=e=>{const p=e.target.closest("[data-play]");if(p){playItem(Number(p.dataset.play));return}const b=e.target.closest("[data-del]");if(b){items.splice(+b.dataset.del,1);update()}};
 $("#clearBatch").onclick=()=>{if(confirm("Clear all batch items?")){items=[];update()}};
