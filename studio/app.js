@@ -13,8 +13,8 @@ $$("nav button").forEach(b=>b.onclick=()=>view(b.dataset.view));$$("[data-go]").
 $("#parse").onclick=parse;$("#clearSource").onclick=()=>$("#source").value="";$("#filter").onchange=update;$("#search").oninput=update;
 let activeHls=null, playerAttempt=0, playerCandidates=[];
 function closePlayer(){if(activeHls){activeHls.destroy();activeHls=null}const v=$("#mediaPlayer");if(v){v.pause();v.removeAttribute("src");v.load()}playerAttempt=0;playerCandidates=[];$("#playerModal").hidden=true;$("#playerStatus").textContent=""}
-function qualityOf(url){const m=String(url||"").match(/\\/(240|360|480|720|1080)p\\//i);return m?Number(m[1]):0}
-function renditionKey(x){return [x.subject||"",x.topic||"",x.name||"",String(x.url||"").replace(/\\/(?:240|360|480|720|1080)p\\//i,"/{quality}p/").replace(/[?&]bitrate=[^&]*/ig,"").replace(/[?&]$/,"")].join("|")}
+function qualityOf(url){const m=String(url||"").match(/\/(240|360|480|720|1080)p\//i);return m?Number(m[1]):0}
+function renditionKey(x){return [x.subject||"",x.topic||"",x.name||"",String(x.url||"").replace(/\/(?:240|360|480|720|1080)p\//i,"/{quality}p/").replace(/[?&]bitrate=[^&]*/ig,"").replace(/[?&]$/,"")].join("|")}
 function candidatesFor(item){
  const key=renditionKey(item), found=items.filter(x=>x.type==="video"&&renditionKey(x)===key);
  const unique=[...new Map(found.map(x=>[x.url,x])).values()];
@@ -40,7 +40,7 @@ function loadPlayerCandidate(){
   if(playerAttempt+1<playerCandidates.length){playerAttempt++;status.textContent=(reason||"Rendition unavailable")+" · trying "+(qualityOf(playerCandidates[playerAttempt])||"original")+"p fallback…";loadPlayerCandidate()}
   else status.textContent="Playback failed: "+(reason||"CDN stream unavailable")+". Tried "+playerCandidates.length+" rendition(s); URL may be missing, expired or blocked by CDN.";
  };
- if(/\\.m3u8(?:\\?|$)/i.test(url)){
+ if(/\.m3u8(?:\?|$)/i.test(url)){
   if(window.Hls&&Hls.isSupported()){
    activeHls=new Hls({enableWorker:true});
    activeHls.loadSource(url);activeHls.attachMedia(video);
