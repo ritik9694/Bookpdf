@@ -564,9 +564,13 @@ class YodhaDetailRefreshTests(unittest.TestCase):
         expired = "https://transcoded-videos-legacy.classx.co.in/videos/a/master.m3u8?edge-cache-token=URLPrefix=x~Expires={}~Signature=y".format(past)
         fresh = "https://transcoded-videos.classx.co.in/videos/a/master.m3u8?edge-cache-token=URLPrefix=x~Expires={}~Signature=y".format(future)
         malformed = "https://transcoded-videos.classx.co.in/videos/a/master.m3u8?edge-cache-token=broken"
+        static_expired = "https://static-db.appx.co.in/uploadvideo2/a.mp4?URLPrefix=x&Expires={}&KeyName=k&Signature=s".format(past)
+        static_fresh = "https://static-db.appx.co.in/uploadvideo2/a.mp4?URLPrefix=x&Expires={}&KeyName=k&Signature=s".format(future)
         self.assertTrue(studio_provider_adapters._edge_cache_url_expired(expired))
         self.assertFalse(studio_provider_adapters._edge_cache_url_expired(fresh))
         self.assertTrue(studio_provider_adapters._edge_cache_url_expired(malformed))
+        self.assertTrue(studio_provider_adapters._edge_cache_url_expired(static_expired))
+        self.assertFalse(studio_provider_adapters._edge_cache_url_expired(static_fresh))
 
     def test_yodha_refreshes_short_lived_legacy_classx_url(self):
         class FakeResponse:
