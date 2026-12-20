@@ -369,5 +369,73 @@ class StudioApiTests(unittest.TestCase):
         self.assertEqual(response.json()["decoded"], "https://cdn.example.in/video.m3u8")
 
 
+
+class YodhaDetailRefreshTests(unittest.TestCase):
+    def test_retry_after_is_bounded_and_falls_back_to_backoff(self):
+        class Response:
+            headers = {"Retry-After": "7"}
+
+        self.assertEqual(studio_provider_adapters._yodha_retry_after(Response(), 0), 7.0)
+
+        class MissingHeader:
+            headers = {}
+
+        self.assertEqual(studio_provider_adapters._yodha_retry_after(MissingHeader(), 1), 4.0)
+
+    def test_yodha_refreshes_more_than_eight_stale_video_rows(self):
+        class FakeResponse:
+            status_code = 200
+            headers = {}
+
+            def __init__(self, payload):
+                self.payload = payload
+
+            def json(self):
+                return self.payload
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+                self.detail_ids = []
+
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/coursenew_by_idv2"):
+                    return FakeResponse({"data": []})
+                if url.endswith("/get/folder_contentsv3"):
+                    if params.get("start") != "0":
+                        return FakeResponse({"data": []})
+                    rows = [{
+                        "id": "video-{}".format(i),
+                        "Title": "Lesson {}".format(i),
+                        "material_type": "VIDEO",
+                        "download_link": "https://appx-transcoded-videos-mcdn.akamai.net.in/videos/old-{0}/master.m3u8".format(i),
+                    } for i in range(10)]
+                    return FakeResponse({"data": rows})
+                if url.endswith("/get/fetchVideoDetailsById"):
+                    video_id = params.get("video_id")
+                    self.detail_ids.append(video_id)
+                    return FakeResponse({"data": {
+                        "Title": "Refreshed " + str(video_id),
+                        "download_link": "https://cdn.example.net/{}/master.m3u8".format(video_id),
+                    }})
+                raise AssertionError("Unexpected Yodha endpoint: " + url)
+
+        fake = FakeSession()
+        row = studio_provider_adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=fake,
+            user_id="user-1", token="test-token",
+            extra={"base": "https://yodha.example.in", "provider_config": {}},
+        )
+        with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
+            result = studio_provider_adapters._yodha_folder_extract(row, "batch-1", "Test batch")
+
+        self.assertEqual(len(fake.detail_ids), 10)
+        self.assertEqual(len(result["items"]), 10)
+        self.assertTrue(all("cdn.example.net" in item["url"] for item in result["items"]))
+        self.assertFalse(any("detail lookup limit" in warning.lower()
+                             for warning in result["warnings"]))
+
+
 if __name__ == "__main__":
     unittest.main()
