@@ -115,6 +115,21 @@ def _safe_url(value: Any) -> str:
     return value
 
 
+def _yodha_retry_after(response: Any, attempt: int) -> float:
+    """Return a bounded delay for a Yodha HTTP 429 response."""
+    raw = ""
+    headers = getattr(response, "headers", {}) or {}
+    try:
+        raw = str(headers.get("Retry-After") or headers.get("retry-after") or "").strip()
+    except Exception:
+        raw = ""
+    try:
+        delay = float(raw)
+    except (TypeError, ValueError):
+        delay = float(2 ** (attempt + 1))
+    return max(1.0, min(delay, 60.0))
+
+
 def _item(items: list, name: Any, url: Any, kind: str, **meta: Any) -> None:
     link = _safe_url(url)
     if not link or len(items) >= MAX_ITEMS:
@@ -720,7 +735,21 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
 
     detail_rate_limited = False
     detail_lookup_count = 0
-    max_detail_lookups = 8
+    # Detail lookups are needed only when a folder URL is stale or absent.
+    # Keep a generous per-extraction ceiling, but pace requests and honour 429.
+    try:
+        max_detail_lookups = max(1, min(int(os.environ.get("YODHA_DETAIL_MAX_LOOKUPS", "500")), 2000))
+    except (TypeError, ValueError):
+        max_detail_lookups = 500
+    try:
+        detail_min_interval = max(0.25, min(float(os.environ.get("YODHA_DETAIL_MIN_INTERVAL", "1.0")), 10.0))
+    except (TypeError, ValueError):
+        detail_min_interval = 1.0
+    try:
+        detail_max_retries = max(0, min(int(os.environ.get("YODHA_DETAIL_429_RETRIES", "2")), 4))
+    except (TypeError, ValueError):
+        detail_max_retries = 2
+    last_detail_request_at = 0.0
     # Root is -1 in the current AppX folder_contentsv3 contract. Paginate each
     # folder by offset and recurse only through rows explicitly marked FOLDER.
     while folder_queue and len(items) < MAX_ITEMS and folder_count < 2500:
@@ -803,7 +832,8 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                             continue
 
                     # A stale Akamai URL warrants one targeted detail lookup.
-                    # The global cap and 429 stop remain in place to protect the API.
+                    # Do not stop arbitrarily after eight lessons: pace calls and
+                    # honour Retry-After, while retaining a hard safety ceiling.
                     if detail_rate_limited:
                         if stale_yodha_host:
                             for raw in direct_raw:
@@ -812,23 +842,41 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         continue
                     if detail_lookup_count >= max_detail_lookups:
                         if not any("detail lookup limit" in warning.lower() for warning in warnings):
-                            warnings.append("Stopped after 8 Yodha video-detail lookups to avoid provider throttling; remaining folder rows were scanned for direct URLs.")
+                            warnings.append(
+                                "Yodha detail lookup safety ceiling reached ({}); remaining folder rows were scanned for direct URLs.".format(
+                                    max_detail_lookups
+                                )
+                            )
                         if stale_yodha_host:
                             for raw in direct_raw:
                                 add_media(name, raw, "video", subject=parent_name,
                                           topic=name, faculty=faculty, sequence=sequence)
                         continue
                     try:
-                        detail_lookup_count += 1
-                        video_response = row.http.get(
-                            base + "/get/fetchVideoDetailsById",
-                            params={"course_id": batch_id, "video_id": node_id,
-                                    "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
-                            timeout=12,
-                        )
-                        if video_response.status_code == 429:
+                        video_response = None
+                        for retry_attempt in range(detail_max_retries + 1):
+                            elapsed = time.monotonic() - last_detail_request_at if last_detail_request_at else detail_min_interval
+                            if last_detail_request_at and elapsed < detail_min_interval:
+                                time.sleep(detail_min_interval - elapsed)
+                            detail_lookup_count += 1
+                            video_response = row.http.get(
+                                base + "/get/fetchVideoDetailsById",
+                                params={"course_id": batch_id, "video_id": node_id,
+                                        "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
+                                timeout=20,
+                            )
+                            last_detail_request_at = time.monotonic()
+                            if video_response.status_code != 429:
+                                break
+                            if retry_attempt < detail_max_retries:
+                                time.sleep(_yodha_retry_after(video_response, retry_attempt))
+                        if video_response is not None and video_response.status_code == 429:
                             detail_rate_limited = True
-                            warnings.append("Yodha video detail API rate-limited this session (HTTP 429); skipped remaining detail lookups and kept folder-row URLs.")
+                            warnings.append(
+                                "Yodha video detail API remained rate-limited after {} retries (HTTP 429); remaining detail lookups were paused and folder-row URLs retained.".format(
+                                    detail_max_retries
+                                )
+                            )
                             if stale_yodha_host:
                                 for raw in direct_raw:
                                     add_media(name, raw, "video", subject=parent_name,
