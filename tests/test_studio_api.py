@@ -405,9 +405,9 @@ class StudioApiTests(unittest.TestCase):
         def fake_fetch(url):
             calls.append(url)
             if len(calls) == 1:
-                return 200, "application/vnd.apple.mpegurl", b"#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=800000\\n720p/index.m3u8\\n"
+                return 200, "application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\n720p/index.m3u8\n"
             if len(calls) == 2:
-                return 200, "application/vnd.apple.mpegurl", b"#EXTM3U\\nsegment.ts\\n"
+                return 200, "application/vnd.apple.mpegurl", b"#EXTM3U\nsegment.ts\n"
             return 200, "video/mp2t", b"segment"
 
         with patch.object(studio_api, "_hls_fetch", side_effect=fake_fetch):
