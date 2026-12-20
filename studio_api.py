@@ -585,6 +585,7 @@ def diagnose_media(payload: MediaProbeIn):
     from urllib.parse import urlparse
     allowed_hosts = _HLS_HOSTS | {
         "appxcontent-mcdn.akamai.net.in",
+        "appxcontent.kaxa.in", "appx-content-v2.classx.co.in",
         "static-db.appx.co.in", "static-db-v2.appx.co.in",
         "static-db-v3.appx.co.in",
     }
