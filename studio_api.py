@@ -488,18 +488,19 @@ def _validate_hls_proxy_url(raw: str):
 
 @app.get("/api/proxy/hls")
 def _hls_child_url(base_url: str, target: str) -> str:
-    """Resolve an HLS child reference and retain same-host edge authorization."""
+    """Resolve HLS children and retain same-host signed/session query parameters."""
     from urllib.parse import urljoin, urlparse
     absolute = urljoin(base_url, target.strip())
     base = urlparse(base_url)
     child = urlparse(absolute)
     if base.hostname == child.hostname:
-        token = next((part for part in base.query.split("&")
-                      if part.partition("=")[0] == "edge-cache-token"), "")
-        child_has_token = any(part.partition("=")[0] == "edge-cache-token"
-                              for part in child.query.split("&"))
-        if token and not child_has_token:
-            absolute += ("&" if child.query else "?") + token
+        base_parts = [part for part in base.query.split("&") if part]
+        child_parts = [part for part in child.query.split("&") if part]
+        child_keys = {part.partition("=")[0] for part in child_parts}
+        inherited = [part for part in base_parts
+                     if part.partition("=")[0] not in child_keys]
+        if inherited:
+            absolute += ("&" if child.query else "?") + "&".join(inherited)
     return absolute
 
 
