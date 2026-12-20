@@ -430,7 +430,7 @@ def diagnose_hls(payload: HLSProbeIn):
                 refs = [line.strip() for line in text_body.splitlines()
                         if line.strip() and not line.lstrip().startswith("#")]
                 if refs:
-                    child_url = urljoin(raw, refs[0])
+                    child_url = _hls_child_url(raw, refs[0])
                     cp = urlparse(child_url)
                     if cp.hostname not in _HLS_HOSTS or cp.scheme != "https":
                         row["child"] = "blocked: playlist references a non-approved host"
@@ -443,7 +443,7 @@ def diagnose_hls(payload: HLSProbeIn):
                             segs = [line.strip() for line in child_text.splitlines()
                                     if line.strip() and not line.lstrip().startswith("#")]
                             if segs:
-                                seg_url = urljoin(child_url, segs[0])
+                                seg_url = _hls_child_url(child_url, segs[0])
                                 sp = urlparse(seg_url)
                                 if sp.hostname not in _HLS_HOSTS or sp.scheme != "https":
                                     row["first_segment"] = "blocked: segment references a non-approved host"
