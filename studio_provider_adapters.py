@@ -668,6 +668,27 @@ def batches(session_id: str) -> List[Dict[str, str]]:
     return []
 
 
+def _edge_cache_url_expired(url: str, safety_seconds: int = 90) -> bool:
+    """Detect expired/malformed ClassX edge tokens without refreshing healthy URLs."""
+    parsed = urlparse(str(url or ""))
+    if parsed.hostname not in {
+        "transcoded-videos.classx.co.in",
+        "transcoded-videos-legacy.classx.co.in",
+    }:
+        return False
+    token = next((part.partition("=")[2] for part in parsed.query.split("&")
+                  if part.partition("=")[0] == "edge-cache-token"), "")
+    if not token:
+        return False
+    match = re.search(r"(?:^|~)Expires=(\\d+)(?:~|$)", token)
+    if not match:
+        return True
+    try:
+        return int(match.group(1)) <= int(time.time()) + max(0, safety_seconds)
+    except (TypeError, ValueError):
+        return True
+
+
 def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Dict[str, Any]:
     """Extract Yodha's current folder-based AppX course tree (not legacy subjects)."""
     base = row.extra["base"]
@@ -837,14 +858,10 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     stale_yodha_hosts = {
                         "appx-transcoded-videos-mcdn.akamai.net.in",
                         "appx-recordings-mcdn.akamai.net.in",
-                        # Legacy/current ClassX hosts commonly return short-lived
-                        # edge-cache-token URLs; refresh them through the authorized
-                        # Yodha detail endpoint instead of exporting stale tokens.
-                        "transcoded-videos.classx.co.in",
-                        "transcoded-videos-legacy.classx.co.in",
                     }
                     stale_yodha_host = any(
-                        urlparse(url).hostname in stale_yodha_hosts
+                        (urlparse(url).hostname in stale_yodha_hosts) or
+                        _edge_cache_url_expired(url)
                         for url in direct_urls if url
                     )
                     before_node_links = len(items)
@@ -856,7 +873,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         if len(items) > before_node_links:
                             continue
 
-                    # A stale/short-lived CDN URL warrants one targeted detail lookup.
+                    # A stale CDN URL or expired ClassX edge token warrants one targeted detail lookup.
                     # Do not stop arbitrarily after eight lessons: pace calls and
                     # honour Retry-After, while retaining a hard safety ceiling.
                     if detail_rate_limited:
