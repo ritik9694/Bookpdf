@@ -23,7 +23,7 @@ function sourceRank(url){
  const host=(()=>{try{return new URL(url).hostname.toLowerCase()}catch(e){return ""}})();
  // Prefer the direct AppX MP4 when the manifest contains both MP4 and HLS
  // for the same lecture. HLS remains an automatic fallback.
- if(host==="appxcontent-mcdn.akamai.net.in")return 0;
+ if(["appxcontent-mcdn.akamai.net.in","appxcontent.kaxa.in","appx-content-v2.classx.co.in"].includes(host))return 0;
  if(host==="appx-transcoded-videos-mcdn.akamai.net.in")return 1;
  if(host==="transcoded-videos-v2.classx.co.in")return 2;
  if(host==="transcoded-videos-legacy.classx.co.in")return 3;
