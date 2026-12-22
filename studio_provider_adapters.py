@@ -693,6 +693,8 @@ def batches(session_id: str) -> List[Dict[str, str]]:
         return studio_extended_adapters.selectionway_batches(row)
     if row.kind in ("extended_moodle", "extended_kgs"):
         return studio_extended_adapters.batches(row)
+    if row.kind == "periodicpathshala":
+        return _periodic_catalog(row)
     if row.kind == "vidyagram":
         return _vidyagram_catalog(row)
     if row.kind == "appx_universal":
