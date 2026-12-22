@@ -490,6 +490,7 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
     warnings: List[str] = []
     seen_urls: set = set()
     visited: set = set()
+    video_details_unavailable = ""
     queue: List[tuple] = [("-1", "")]
     while queue and len(visited) < 500 and len(items) < MAX_ITEMS:
         parent_id, folder_name = queue.pop(0)
@@ -537,19 +538,30 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
             # provider detail endpoint, then import only actual HTTP(S) links.
             if kind in ("video", "lecture", "recording"):
                 video_id = str(item.get("video_id") or item.get("videoId") or item.get("id") or "")
-                if video_id:
+                if video_id and not video_details_unavailable:
                     try:
-                        detail = _json(row.http.get(
+                        # AppX video-detail clients commonly send userid and
+                        # lc_app_api_url in addition to the folder-wise flags.
+                        detail_response = row.http.get(
                             base + "/get/fetchVideoDetailsById",
                             params={"course_id": batch_id, "video_id": video_id,
-                                    "folder_wise_course": "1", "ytflag": "0"},
-                            timeout=(10, 45)),
-                            "Periodic Pathshala video details")
+                                    "folder_wise_course": "1", "lc_app_api_url": "",
+                                    "ytflag": "1", "userid": row.user_id},
+                            timeout=(10, 45))
+                        if detail_response.status_code == 404:
+                            video_details_unavailable = "HTTP 404"
+                            continue
+                        detail = _json(detail_response, "Periodic Pathshala video details")
                         _periodic_walk_resources(detail, items, seen_urls,
                                                   topic=item_title)
                     except Exception as exc:
-                        warnings.append("Video {} details unavailable: {}".format(
-                            video_id, str(exc)[:100]))
+                        if "404" in str(exc):
+                            video_details_unavailable = "HTTP 404"
+                        else:
+                            warnings.append("Video {} details unavailable: {}".format(
+                                video_id[:48], str(exc)[:100]))
+    if video_details_unavailable:
+        warnings.append("Periodic Pathshala video-detail endpoint returned HTTP 404; remaining detail lookups were stopped to avoid repeating the same failure.")
     if len(visited) >= 500:
         warnings.append("Stopped after the 500-folder safety limit.")
     if len(items) >= MAX_ITEMS:
