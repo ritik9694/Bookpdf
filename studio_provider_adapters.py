@@ -470,7 +470,8 @@ def _periodic_walk_resources(value: Any, items: list, seen_urls: set,
                 value.get("topic_name") or value.get("topicName") or "Lesson")
     media_keys = ("video_url", "videoUrl", "download_link", "downloadLink", "embed_url",
                   "embedUrl", "pdf_url", "pdfUrl", "pdf_link", "pdfLink", "file_url",
-                  "fileUrl", "document_url", "documentUrl", "url", "link")
+                  "fileUrl", "file_link", "document_url", "documentUrl", "path",
+                  "backup_url", "backup_url2", "url", "link")
     for key in media_keys:
         raw = value.get(key)
         if isinstance(raw, str) and _safe_url(raw) and raw not in seen_urls:
@@ -519,7 +520,9 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
             has_media = any(isinstance(item.get(key), str) and _safe_url(item.get(key))
                             for key in ("video_url", "videoUrl", "download_link", "downloadLink",
                                         "embed_url", "embedUrl", "pdf_url", "pdfUrl", "pdf_link",
-                                        "pdfLink", "file_url", "fileUrl", "document_url", "url", "link"))
+                                        "pdfLink", "file_url", "fileUrl", "file_link",
+                                        "document_url", "path", "backup_url", "backup_url2",
+                                        "url", "link"))
             folder_ref = (item.get("folder_id") or item.get("folderId") or
                           item.get("parent_folder_id") or item.get("parentFolderId"))
             is_folder = (bool(item.get("is_folder")) or bool(item.get("isFolder")) or
