@@ -516,12 +516,15 @@ def _periodic_linked_params(row: ProviderSession, batch_id: str) -> Dict[str, st
         linked_api = linked_api or str(obj.get("lc_app_api_url") or obj.get("lcAppApiUrl") or
                                        obj.get("client_api_url") or obj.get("clientApiUrl") or
                                        obj.get("lc_api_url") or obj.get("lcApiUrl") or "")
-    if not linked_id:
-        return {}
+    # AppX video-detail routing expects lc_app_api_url even when the
+    # course is not linked. Omitting the empty parameter can route some
+    # tenants to a different handler and produce HTTP 404.
+    result = {"lc_app_api_url": ""}
     if linked_api:
         parsed = urlparse(linked_api if "://" in linked_api else "https://" + linked_api)
         linked_api = parsed.netloc or parsed.path
-    result = {"linked_course_id": linked_id}
+    if linked_id:
+        result["linked_course_id"] = linked_id
     if linked_api:
         result["lc_app_api_url"] = linked_api
     return result
@@ -598,27 +601,41 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
                         # Match the website's fetchVideoDetailsById parameter
                         # contract. Do not retry 429; pace requests and retry one
                         # transient gateway timeout only.
+                        selected_course = (row.extra.get("catalog") or {}).get(str(batch_id), {})
+                        course_mode = str(selected_course.get("folder_wise_course") or "1")
                         detail_params = {"course_id": batch_id, "video_id": video_id,
-                                          "folder_wise_course": "1", "ytflag": "0",
+                                          "folder_wise_course": course_mode, "ytflag": "0",
                                           **linked_params}
                         detail_response = None
-                        for detail_attempt in range(2):
-                            elapsed = time.monotonic() - last_detail_request_at if last_detail_request_at else detail_interval
-                            if elapsed < detail_interval:
-                                time.sleep(detail_interval - elapsed)
-                            last_detail_request_at = time.monotonic()
-                            try:
-                                detail_response = row.http.get(
-                                    base + "/get/fetchVideoDetailsById",
-                                    params=detail_params, headers=website_headers,
-                                    timeout=(10, 60))
-                            except requests.exceptions.Timeout:
-                                if detail_attempt == 0:
+                        # AppX tenants differ on folder_wise_course (0/1).
+                        # Honour the enrolled course metadata first; only try
+                        # the alternate documented mode when the provider
+                        # explicitly returns 404. Never retry 429.
+                        detail_modes = [course_mode]
+                        if course_mode in ("0", "1"):
+                            detail_modes.append("0" if course_mode == "1" else "1")
+                        for mode_index, detail_mode in enumerate(detail_modes):
+                            detail_params["folder_wise_course"] = detail_mode
+                            for detail_attempt in range(2):
+                                elapsed = time.monotonic() - last_detail_request_at if last_detail_request_at else detail_interval
+                                if elapsed < detail_interval:
+                                    time.sleep(detail_interval - elapsed)
+                                last_detail_request_at = time.monotonic()
+                                try:
+                                    detail_response = row.http.get(
+                                        base + "/get/fetchVideoDetailsById",
+                                        params=detail_params, headers=website_headers,
+                                        timeout=(10, 60))
+                                except requests.exceptions.Timeout:
+                                    if detail_attempt == 0:
+                                        time.sleep(5)
+                                        continue
+                                    raise
+                                if detail_response.status_code == 504 and detail_attempt == 0:
                                     time.sleep(5)
                                     continue
-                                raise
-                            if detail_response.status_code == 504 and detail_attempt == 0:
-                                time.sleep(5)
+                                break
+                            if detail_response is not None and detail_response.status_code == 404 and mode_index + 1 < len(detail_modes):
                                 continue
                             break
                         if detail_response is None:
