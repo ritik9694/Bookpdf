@@ -359,17 +359,22 @@ def _periodic_pathshala_login(username: str, password: str, provider_config: Dic
         identity, secret = identity.split("*", 1)
     if not identity or not secret:
         raise ValueError("Enter your registered mobile/email and password, or use ID*Password in the first field.")
+    # Periodic Pathshala is hosted on the AppX platform. Use the same
+    # required AppX gateway headers as the original txtExtractor handlers.
     http = requests.Session()
     http.headers.update({
-        "Origin": "https://periodicpathshala.akamai.net.in",
-        "Referer": "https://periodicpathshala.akamai.net.in/",
-        "Accept": "application/json, text/plain, */*",
+        "Client-Service": "Appx",
+        "Auth-Key": "appxapi",
+        "User-ID": "-2",
+        "Authorization": "",
+        "User_app_category": "",
+        "Language": "en",
         "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+        "User-Agent": "okhttp/4.9.1",
+        "Accept-Encoding": "gzip, deflate",
     })
     response = http.post(base + "/post/userLogin",
-                         data={"email": identity, "password": secret,
-                               "source": "website", "extra_details": "1"},
+                         data={"email": identity, "password": secret},
                          timeout=(8, 30))
     if response.status_code < 200 or response.status_code >= 300:
         # Surface only a short, non-sensitive server diagnostic. Never log or
