@@ -369,9 +369,11 @@ def _periodic_pathshala_login(username: str, password: str, provider_config: Dic
         "Authorization": "",
         "User_app_category": "",
         "Language": "en",
-        "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": "okhttp/4.9.1",
+        "Accept": "application/json, text/plain, */*",
         "Accept-Encoding": "gzip, deflate",
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Device-Type": "",
+        "is-safari": "0",
     })
     response = http.post(base + "/post/userLogin",
                          data={"email": identity, "password": secret},
@@ -540,7 +542,7 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
     # Bulk detail lookups must be paced like normal website navigation. Keep
     # the interval configurable, but never send a tight burst of requests.
     try:
-        detail_interval = max(1.0, min(float(os.environ.get("PERIODIC_DETAIL_INTERVAL_SECONDS", "3")), 10.0))
+        detail_interval = max(1.0, min(float(os.environ.get("PERIODIC_DETAIL_INTERVAL_SECONDS", "10")), 10.0))
     except (TypeError, ValueError):
         detail_interval = 3.0
     last_detail_request_at = 0.0
@@ -622,7 +624,9 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
                         if detail_response is None:
                             raise ValueError("Periodic Pathshala video details timed out")
                         if detail_response.status_code == 429:
-                            video_details_unavailable = "HTTP 429 (temporarily blocked)"
+                            retry_after = str(detail_response.headers.get("Retry-After") or "").strip()
+                            cooldown = f"; provider Retry-After: {retry_after}s" if retry_after.isdigit() else ""
+                            video_details_unavailable = "HTTP 429 (temporarily blocked)" + cooldown
                             break
                         if detail_response.status_code == 404:
                             video_details_unavailable = "HTTP 404 (video/course routing not accepted)"
