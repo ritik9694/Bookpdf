@@ -393,7 +393,7 @@ def _periodic_pathshala_login(username: str, password: str, provider_config: Dic
                         break
         except Exception:
             pass
-        detail = re.sub(r"(?i)(password|token|authorization|cookie)\\s*[:=]\\s*[^,; ]+", r"\\1=[redacted]", detail)
+        detail = re.sub(r"(?i)(password|token|authorization|cookie)\s*[:=]\s*[^,; ]+", r"\\1=[redacted]", detail)
         suffix = f": {detail[:160]}" if detail else ""
         raise ValueError(f"Periodic Pathshala website login failed (HTTP {response.status_code}){suffix}")
     payload = _json(response, "Periodic Pathshala website login")
@@ -408,7 +408,11 @@ def _periodic_pathshala_login(username: str, password: str, provider_config: Dic
         http.headers["Authorization"] = auth
     if uid:
         http.headers["User-ID"] = uid
-    http.headers["X-Requested-With"] = "XMLHttpRequest"
+    http.headers.update({
+        "Source": "windows",
+        "Device-Type": "",
+        "X-Requested-With": "XMLHttpRequest",
+    })
     return _store(ProviderSession(
         "periodic-pathshala", "periodicpathshala", http, uid, auth,
         extra={"base": base, "catalog": {}},
@@ -489,11 +493,14 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
         if parent_id in visited:
             continue
         visited.add(parent_id)
+        # Match the AppX folder API contract used by the Windows client:
+        # windowsapp=true and start=0. The previous 0/-1/all_content=1
+        # combination can trigger gateway timeouts on this provider.
         params = {"course_id": batch_id, "parent_id": parent_id,
-                  "windowsapp": "0", "start": "-1", "all_content": "1"}
+                  "windowsapp": "true", "start": "0"}
         try:
             payload = _json(row.http.get(base + "/get/folder_contentsv3",
-                                         params=params, timeout=35),
+                                         params=params, timeout=(10, 90)),
                             "Periodic Pathshala folder contents")
         except Exception as exc:
             warnings.append("Folder {} could not be read: {}".format(parent_id, str(exc)[:120]))
