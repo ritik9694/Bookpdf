@@ -371,6 +371,26 @@ def _periodic_pathshala_login(username: str, password: str, provider_config: Dic
                          data={"email": identity, "password": secret,
                                "source": "website", "extra_details": "1"},
                          timeout=(8, 30))
+    if response.status_code < 200 or response.status_code >= 300:
+        # Surface only a short, non-sensitive server diagnostic. Never log or
+        # return the raw body because some gateways may echo submitted fields.
+        detail = ""
+        try:
+            body = response.json()
+            if isinstance(body, dict):
+                for key in ("message", "msg", "error", "detail"):
+                    value = body.get(key)
+                    if isinstance(value, str) and value.strip():
+                        detail = value.strip()
+                        break
+                    if isinstance(value, list):
+                        detail = "; ".join(str(x) for x in value[:3])[:140]
+                        break
+        except Exception:
+            pass
+        detail = re.sub(r"(?i)(password|token|authorization|cookie)\\s*[:=]\\s*[^,; ]+", r"\\1=[redacted]", detail)
+        suffix = f": {detail[:160]}" if detail else ""
+        raise ValueError(f"Periodic Pathshala website login failed (HTTP {response.status_code}){suffix}")
     payload = _json(response, "Periodic Pathshala website login")
     auth = _find_token(payload)
     uid = _find_user_id(payload)
