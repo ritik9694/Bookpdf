@@ -462,10 +462,12 @@ def _periodic_walk_resources(value: Any, items: list, seen_urls: set,
         return
     if not isinstance(value, dict):
         return
-    current_subject = str(value.get("subject_name") or value.get("subjectName") or subject)
+    current_subject = str(value.get("subject_name") or value.get("subjectName") or
+                           value.get("Subject") or value.get("subject") or subject)
     current_topic = str(value.get("topic_name") or value.get("topicName") or
-                        value.get("title") or value.get("name") or topic)
-    title = str(value.get("title") or value.get("name") or value.get("topic_name") or "Lesson")
+                        value.get("Title") or value.get("title") or value.get("name") or topic)
+    title = str(value.get("Title") or value.get("title") or value.get("name") or
+                value.get("topic_name") or value.get("topicName") or "Lesson")
     media_keys = ("video_url", "videoUrl", "download_link", "downloadLink", "embed_url",
                   "embedUrl", "pdf_url", "pdfUrl", "pdf_link", "pdfLink", "file_url",
                   "fileUrl", "document_url", "documentUrl", "url", "link")
@@ -511,18 +513,40 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
             continue
         for item in rows:
             _periodic_walk_resources(item, items, seen_urls, topic=folder_name)
-            kind = str(item.get("type") or item.get("content_type") or
-                       item.get("item_type") or item.get("file_type") or "").lower()
+            kind = str(item.get("material_type") or item.get("type") or
+                       item.get("content_type") or item.get("item_type") or
+                       item.get("file_type") or "").lower()
             has_media = any(isinstance(item.get(key), str) and _safe_url(item.get(key))
                             for key in ("video_url", "videoUrl", "download_link", "downloadLink",
                                         "embed_url", "embedUrl", "pdf_url", "pdfUrl", "pdf_link",
                                         "pdfLink", "file_url", "fileUrl", "document_url", "url", "link"))
-            folder_ref = item.get("folder_id") or item.get("folderId")
+            folder_ref = (item.get("folder_id") or item.get("folderId") or
+                          item.get("parent_folder_id") or item.get("parentFolderId"))
             is_folder = (bool(item.get("is_folder")) or bool(item.get("isFolder")) or
-                         "folder" in kind or "directory" in kind or bool(folder_ref and not has_media))
+                         kind in ("folder", "directory") or "folder" in kind or
+                         "directory" in kind or bool(folder_ref and not has_media))
             child_id = str(folder_ref or (item.get("id") if is_folder else "") or "")
+            item_title = str(item.get("Title") or item.get("title") or item.get("name") or folder_name)
             if is_folder and child_id and child_id not in visited:
-                queue.append((child_id, str(item.get("name") or item.get("title") or folder_name)))
+                queue.append((child_id, item_title))
+            # AppX folder responses commonly return VIDEO/PDF rows with IDs,
+            # not playable URLs. Resolve video IDs through the authenticated
+            # provider detail endpoint, then import only actual HTTP(S) links.
+            if kind in ("video", "lecture", "recording"):
+                video_id = str(item.get("video_id") or item.get("videoId") or item.get("id") or "")
+                if video_id:
+                    try:
+                        detail = _json(row.http.get(
+                            base + "/get/fetchVideoDetailsById",
+                            params={"course_id": batch_id, "video_id": video_id,
+                                    "folder_wise_course": "1", "ytflag": "0"},
+                            timeout=(10, 45)),
+                            "Periodic Pathshala video details")
+                        _periodic_walk_resources(detail, items, seen_urls,
+                                                  topic=item_title)
+                    except Exception as exc:
+                        warnings.append("Video {} details unavailable: {}".format(
+                            video_id, str(exc)[:100]))
     if len(visited) >= 500:
         warnings.append("Stopped after the 500-folder safety limit.")
     if len(items) >= MAX_ITEMS:
