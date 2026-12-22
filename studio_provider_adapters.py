@@ -468,16 +468,25 @@ def _periodic_walk_resources(value: Any, items: list, seen_urls: set,
                         value.get("Title") or value.get("title") or value.get("name") or topic)
     title = str(value.get("Title") or value.get("title") or value.get("name") or
                 value.get("topic_name") or value.get("topicName") or "Lesson")
-    media_keys = ("video_url", "videoUrl", "download_link", "downloadLink", "embed_url",
-                  "embedUrl", "pdf_url", "pdfUrl", "pdf_link", "pdfLink", "file_url",
-                  "fileUrl", "file_link", "document_url", "documentUrl", "path",
-                  "backup_url", "backup_url2", "url", "link")
+    media_keys = ("video_url", "videoUrl", "download_link", "downloadLink",
+                  "download_link2", "downloadLink2", "download_links", "downloadLinks",
+                  "embed_url", "embedUrl", "pdf_url", "pdfUrl", "pdf_link", "pdfLink",
+                  "pdf_link2", "pdfLink2", "pdf_summary_link", "pdfSummaryLink",
+                  "pdf2_summary_link", "pdf2SummaryLink", "file_url", "fileUrl",
+                  "file_link", "document_url", "documentUrl", "recording_hls",
+                  "recordingHls", "hls_url", "hlsUrl", "path", "backup_url",
+                  "backup_url2", "url", "link", "links")
     for key in media_keys:
         raw = value.get(key)
-        if isinstance(raw, str) and _safe_url(raw) and raw not in seen_urls:
-            seen_urls.add(raw)
-            kind = "pdf" if ("pdf" in key.lower() or urlparse(raw).path.lower().endswith(".pdf")) else "video"
-            _item(items, title, raw, kind, subject=current_subject, topic=current_topic)
+        # AppX responses may expose secondary URLs as arrays of strings rather
+        # than a single download_link. Only accept URL-shaped values from known
+        # media fields; nested objects are handled by the recursive walk below.
+        candidates = raw if isinstance(raw, list) else [raw]
+        for candidate in candidates:
+            if isinstance(candidate, str) and _safe_url(candidate) and candidate not in seen_urls:
+                seen_urls.add(candidate)
+                kind = "pdf" if ("pdf" in key.lower() or urlparse(candidate).path.lower().endswith(".pdf")) else "video"
+                _item(items, title, candidate, kind, subject=current_subject, topic=current_topic)
     for child in value.values():
         if isinstance(child, (dict, list)):
             _periodic_walk_resources(child, items, seen_urls, current_subject, current_topic)
@@ -496,9 +505,11 @@ def _periodic_linked_params(row: ProviderSession, batch_id: str) -> Dict[str, st
     linked_id = ""
     linked_api = ""
     for obj in candidates:
-        linked_id = linked_id or str(obj.get("linked_course_id") or obj.get("linkedCourseId") or "")
+        linked_id = linked_id or str(obj.get("linked_course_id") or obj.get("linkedCourseId") or
+                                      obj.get("lc_id") or obj.get("lcId") or "")
         linked_api = linked_api or str(obj.get("lc_app_api_url") or obj.get("lcAppApiUrl") or
-                                       obj.get("client_api_url") or obj.get("clientApiUrl") or "")
+                                       obj.get("client_api_url") or obj.get("clientApiUrl") or
+                                       obj.get("lc_api_url") or obj.get("lcApiUrl") or "")
     if not linked_id:
         return {}
     if linked_api:
@@ -520,6 +531,13 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
     video_details_unavailable = ""
     linked_params = _periodic_linked_params(row, batch_id)
     website_headers = {"Source": "website", "Origin": "https://periodicpathshala.akamai.net.in"}
+    # Bulk detail lookups must be paced like normal website navigation. Keep
+    # the interval configurable, but never send a tight burst of requests.
+    try:
+        detail_interval = max(1.0, min(float(os.environ.get("PERIODIC_DETAIL_INTERVAL_SECONDS", "3")), 10.0))
+    except (TypeError, ValueError):
+        detail_interval = 3.0
+    last_detail_request_at = 0.0
     queue: List[tuple] = [("-1", "")]
     while queue and len(visited) < 500 and len(items) < MAX_ITEMS and not video_details_unavailable:
         parent_id, folder_name = queue.pop(0)
@@ -569,15 +587,34 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
                 video_id = str(item.get("video_id") or item.get("videoId") or item.get("id") or "")
                 if video_id and not video_details_unavailable:
                     try:
-                        # AppX video-detail clients commonly send userid and
-                        # lc_app_api_url in addition to the folder-wise flags.
+                        # Match the website's fetchVideoDetailsById parameter
+                        # contract. Do not retry 429; pace requests and retry one
+                        # transient gateway timeout only.
                         detail_params = {"course_id": batch_id, "video_id": video_id,
                                           "folder_wise_course": "1", "ytflag": "0",
                                           **linked_params}
-                        detail_response = row.http.get(
-                            base + "/get/fetchVideoDetailsById",
-                            params=detail_params, headers=website_headers,
-                            timeout=(10, 45))
+                        detail_response = None
+                        for detail_attempt in range(2):
+                            elapsed = time.monotonic() - last_detail_request_at if last_detail_request_at else detail_interval
+                            if elapsed < detail_interval:
+                                time.sleep(detail_interval - elapsed)
+                            last_detail_request_at = time.monotonic()
+                            try:
+                                detail_response = row.http.get(
+                                    base + "/get/fetchVideoDetailsById",
+                                    params=detail_params, headers=website_headers,
+                                    timeout=(10, 60))
+                            except requests.exceptions.Timeout:
+                                if detail_attempt == 0:
+                                    time.sleep(5)
+                                    continue
+                                raise
+                            if detail_response.status_code == 504 and detail_attempt == 0:
+                                time.sleep(5)
+                                continue
+                            break
+                        if detail_response is None:
+                            raise ValueError("Periodic Pathshala video details timed out")
                         if detail_response.status_code == 429:
                             video_details_unavailable = "HTTP 429 (temporarily blocked)"
                             break
@@ -1286,8 +1323,16 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
             raise ValueError("Selected batch is not in the authenticated Periodic Pathshala course list. Refresh batches.")
         title = _periodic_name(selected)
         try:
+            # The website passes lc_id + lc_app_api_url when opening a linked
+            # course. Reuse those values from the authenticated catalogue.
+            course_detail_params = {"id": batch_id}
+            catalog_linked = _periodic_linked_params(row, batch_id)
+            if catalog_linked:
+                course_detail_params["lc_id"] = catalog_linked["linked_course_id"]
+                if catalog_linked.get("lc_app_api_url"):
+                    course_detail_params["lc_app_api_url"] = catalog_linked["lc_app_api_url"]
             detail = _json(row.http.get(row.extra["base"] + "/get/coursenew_by_idv2",
-                                        params={"id": batch_id}, timeout=25),
+                                        params=course_detail_params, timeout=25),
                            "Periodic Pathshala course detail")
             detail_rows = _periodic_rows(detail)
             if detail_rows:

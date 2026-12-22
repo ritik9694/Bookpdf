@@ -733,5 +733,70 @@ class YodhaDetailRefreshTests(unittest.TestCase):
         self.assertEqual(result["items"], [])
         self.assertTrue(any("stale CDN URLs were excluded" in warning for warning in result["warnings"]))
 
+    def test_periodic_pathshala_media_aliases_linked_fields_and_504_retry(self):
+        row = studio_provider_adapters.ProviderSession(
+            slug="periodic-pathshala", kind="periodicpathshala", http=None,
+            user_id="user-1", token="test-token",
+            extra={"base": "https://periodicpathshalaapi.akamai.net.in",
+                   "catalog": {"batch-1": {
+                       "lc_id": "linked-1",
+                       "lc_api_url": "https://linked.example.in/api"
+                   }}},
+        )
+        linked = studio_provider_adapters._periodic_linked_params(row, "batch-1")
+        self.assertEqual(linked, {
+            "linked_course_id": "linked-1",
+            "lc_app_api_url": "linked.example.in",
+        })
+
+        items, seen = [], set()
+        studio_provider_adapters._periodic_walk_resources({
+            "Title": "Reference lesson",
+            "download_link2": "https://cdn.example.in/lesson.mp4",
+            "download_links": ["https://cdn.example.in/lesson-2.m3u8"],
+            "links": ["https://cdn.example.in/notes.pdf"],
+        }, items, seen)
+        self.assertEqual(len(items), 3)
+        self.assertEqual({item["type"] for item in items}, {"video", "pdf"})
+
+        class FakeResponse:
+            headers = {}
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self.payload = payload
+            def json(self):
+                return self.payload
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+                self.detail_calls = 0
+                self.detail_params = None
+            def get(self, url, params=None, **kwargs):
+                if url.endswith("/get/folder_contentsv3"):
+                    return FakeResponse(200, {"data": [{
+                        "id": "video-1", "Title": "Lesson 1", "material_type": "VIDEO"
+                    }]})
+                if url.endswith("/get/fetchVideoDetailsById"):
+                    self.detail_calls += 1
+                    self.detail_params = params
+                    if self.detail_calls == 1:
+                        return FakeResponse(504, {"message": "gateway timeout"})
+                    return FakeResponse(200, {"data": {
+                        "Title": "Lesson 1",
+                        "download_link": "https://cdn.example.in/lesson-1.mp4"
+                    }})
+                raise AssertionError("Unexpected Periodic Pathshala endpoint: " + url)
+
+        fake = FakeSession()
+        row.http = fake
+        with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
+            result = studio_provider_adapters._periodic_folder_extract(row, "batch-1", "Test batch")
+        self.assertEqual(fake.detail_calls, 2)
+        self.assertEqual(fake.detail_params["linked_course_id"], "linked-1")
+        self.assertEqual(fake.detail_params["lc_app_api_url"], "linked.example.in")
+        self.assertEqual(len(result["items"]), 1)
+        self.assertEqual(result["items"][0]["url"], "https://cdn.example.in/lesson-1.mp4")
+
 if __name__ == "__main__":
     unittest.main()
