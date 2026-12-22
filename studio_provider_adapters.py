@@ -476,10 +476,14 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
             _periodic_walk_resources(item, items, seen_urls, topic=folder_name)
             kind = str(item.get("type") or item.get("content_type") or
                        item.get("item_type") or item.get("file_type") or "").lower()
+            has_media = any(isinstance(item.get(key), str) and _safe_url(item.get(key))
+                            for key in ("video_url", "videoUrl", "download_link", "downloadLink",
+                                        "embed_url", "embedUrl", "pdf_url", "pdfUrl", "pdf_link",
+                                        "pdfLink", "file_url", "fileUrl", "document_url", "url", "link"))
+            folder_ref = item.get("folder_id") or item.get("folderId")
             is_folder = (bool(item.get("is_folder")) or bool(item.get("isFolder")) or
-                         "folder" in kind or "directory" in kind)
-            child_id = str(item.get("folder_id") or item.get("folderId") or
-                           (item.get("id") if is_folder else "") or "")
+                         "folder" in kind or "directory" in kind or bool(folder_ref and not has_media))
+            child_id = str(folder_ref or (item.get("id") if is_folder else "") or "")
             if is_folder and child_id and child_id not in visited:
                 queue.append((child_id, str(item.get("name") or item.get("title") or folder_name)))
     if len(visited) >= 500:
