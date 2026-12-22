@@ -408,11 +408,15 @@ def _periodic_pathshala_login(username: str, password: str, provider_config: Dic
         http.headers["Authorization"] = auth
     if uid:
         http.headers["User-ID"] = uid
-    http.headers.update({
-        "Source": "windows",
-        "Device-Type": "",
-        "X-Requested-With": "XMLHttpRequest",
-    })
+    # The official Periodic Pathshala website uses AppX's default
+    # source=website profile. It switches to source=windows only when the
+    # configured website host is explicitly listed in web_windowsdomains.
+    # This adapter targets the website flow, so do not impersonate the Windows
+    # client or add browser-only headers that the official helper does not send.
+    http.headers.pop("Source", None)
+    http.headers.pop("Device-Type", None)
+    http.headers.pop("X-Requested-With", None)
+    http.headers["source"] = "website"
     return _store(ProviderSession(
         "periodic-pathshala", "periodicpathshala", http, uid, auth,
         extra={"base": base, "catalog": {}},
