@@ -352,8 +352,13 @@ def _periodic_pathshala_login(username: str, password: str, provider_config: Dic
     parsed = urlparse(base)
     if parsed.scheme != "https" or not parsed.hostname or parsed.path not in ("", "/") or parsed.query:
         raise ValueError("Periodic Pathshala requires its HTTPS API origin.")
-    if not username.strip() or not password:
-        raise ValueError("Enter your registered mobile/email and password.")
+    identity, secret = str(username or "").strip(), password
+    # The shared Studio form also supports the common ID*Password input
+    # convention used by the original provider handlers.
+    if "*" in identity and not secret:
+        identity, secret = identity.split("*", 1)
+    if not identity or not secret:
+        raise ValueError("Enter your registered mobile/email and password, or use ID*Password in the first field.")
     http = requests.Session()
     http.headers.update({
         "Origin": "https://periodicpathshala.akamai.net.in",
@@ -363,7 +368,7 @@ def _periodic_pathshala_login(username: str, password: str, provider_config: Dic
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
     })
     response = http.post(base + "/post/userLogin",
-                         data={"email": username.strip(), "password": password,
+                         data={"email": identity, "password": secret,
                                "source": "website", "extra_details": "1"},
                          timeout=(8, 30))
     payload = _json(response, "Periodic Pathshala website login")
