@@ -483,6 +483,33 @@ def _periodic_walk_resources(value: Any, items: list, seen_urls: set,
             _periodic_walk_resources(child, items, seen_urls, current_subject, current_topic)
 
 
+def _periodic_linked_params(row: ProviderSession, batch_id: str) -> Dict[str, str]:
+    """Carry linked-course routing fields exactly as the Periodic Pathshala website does."""
+    candidates = []
+    catalog = row.extra.get("catalog") or {}
+    selected = catalog.get(str(batch_id))
+    if isinstance(selected, dict):
+        candidates.append(selected)
+    detail = row.extra.get("course_detail")
+    if isinstance(detail, dict):
+        candidates.append(detail)
+    linked_id = ""
+    linked_api = ""
+    for obj in candidates:
+        linked_id = linked_id or str(obj.get("linked_course_id") or obj.get("linkedCourseId") or "")
+        linked_api = linked_api or str(obj.get("lc_app_api_url") or obj.get("lcAppApiUrl") or
+                                       obj.get("client_api_url") or obj.get("clientApiUrl") or "")
+    if not linked_id:
+        return {}
+    if linked_api:
+        parsed = urlparse(linked_api if "://" in linked_api else "https://" + linked_api)
+        linked_api = parsed.netloc or parsed.path
+    result = {"linked_course_id": linked_id}
+    if linked_api:
+        result["lc_app_api_url"] = linked_api
+    return result
+
+
 def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Dict[str, Any]:
     """Traverse accessible course folders; never bypass account permissions."""
     base = row.extra["base"]
@@ -491,8 +518,10 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
     seen_urls: set = set()
     visited: set = set()
     video_details_unavailable = ""
+    linked_params = _periodic_linked_params(row, batch_id)
+    website_headers = {"Source": "website", "Origin": "https://periodicpathshala.akamai.net.in"}
     queue: List[tuple] = [("-1", "")]
-    while queue and len(visited) < 500 and len(items) < MAX_ITEMS:
+    while queue and len(visited) < 500 and len(items) < MAX_ITEMS and not video_details_unavailable:
         parent_id, folder_name = queue.pop(0)
         if parent_id in visited:
             continue
@@ -501,10 +530,10 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
         # windowsapp=true and start=0. The previous 0/-1/all_content=1
         # combination can trigger gateway timeouts on this provider.
         params = {"course_id": batch_id, "parent_id": parent_id,
-                  "windowsapp": "true", "start": "0"}
+                  "windowsapp": "true", "start": "0", **linked_params}
         try:
             payload = _json(row.http.get(base + "/get/folder_contentsv3",
-                                         params=params, timeout=(10, 90)),
+                                         params=params, headers=website_headers, timeout=(10, 90)),
                             "Periodic Pathshala folder contents")
         except Exception as exc:
             warnings.append("Folder {} could not be read: {}".format(parent_id, str(exc)[:120]))
@@ -542,26 +571,33 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
                     try:
                         # AppX video-detail clients commonly send userid and
                         # lc_app_api_url in addition to the folder-wise flags.
+                        detail_params = {"course_id": batch_id, "video_id": video_id,
+                                          "folder_wise_course": "1", "ytflag": "0",
+                                          **linked_params}
                         detail_response = row.http.get(
                             base + "/get/fetchVideoDetailsById",
-                            params={"course_id": batch_id, "video_id": video_id,
-                                    "folder_wise_course": "1", "lc_app_api_url": "",
-                                    "ytflag": "1", "userid": row.user_id},
+                            params=detail_params, headers=website_headers,
                             timeout=(10, 45))
+                        if detail_response.status_code == 429:
+                            video_details_unavailable = "HTTP 429 (temporarily blocked)"
+                            break
                         if detail_response.status_code == 404:
-                            video_details_unavailable = "HTTP 404"
-                            continue
+                            video_details_unavailable = "HTTP 404 (video/course routing not accepted)"
+                            break
                         detail = _json(detail_response, "Periodic Pathshala video details")
                         _periodic_walk_resources(detail, items, seen_urls,
                                                   topic=item_title)
                     except Exception as exc:
+                        if "429" in str(exc):
+                            video_details_unavailable = "HTTP 429 (temporarily blocked)"
+                            break
                         if "404" in str(exc):
-                            video_details_unavailable = "HTTP 404"
-                        else:
-                            warnings.append("Video {} details unavailable: {}".format(
-                                video_id[:48], str(exc)[:100]))
+                            video_details_unavailable = "HTTP 404 (video/course routing not accepted)"
+                            break
+                        warnings.append("Video {} details unavailable: {}".format(
+                            video_id[:48], str(exc)[:100]))
     if video_details_unavailable:
-        warnings.append("Periodic Pathshala video-detail endpoint returned HTTP 404; remaining detail lookups were stopped to avoid repeating the same failure.")
+        warnings.append("Periodic Pathshala website video-detail request stopped after " + video_details_unavailable + "; remaining requests were skipped to avoid rate limiting.")
     if len(visited) >= 500:
         warnings.append("Stopped after the 500-folder safety limit.")
     if len(items) >= MAX_ITEMS:
@@ -1255,8 +1291,10 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                            "Periodic Pathshala course detail")
             detail_rows = _periodic_rows(detail)
             if detail_rows:
+                row.extra["course_detail"] = detail_rows[0]
                 title = _periodic_name(detail_rows[0])
             elif isinstance(detail.get("data"), dict):
+                row.extra["course_detail"] = detail["data"]
                 title = _periodic_name(detail["data"])
         except Exception as exc:
             warnings.append("Course detail unavailable; using catalogue title: " + str(exc)[:100])
