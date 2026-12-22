@@ -495,7 +495,9 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
     return {"batch": {"id": batch_id, "name": title}, "items": items, "warnings": warnings}
 
 def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None, user_id: str = "") -> Dict[str, Any]:
-    if slug == "periodic-pathshala":\n        return _periodic_pathshala_login(username, password, provider_config or {})\n    if slug in ("moodle", "kgs"):
+    if slug == "periodic-pathshala":
+        return _periodic_pathshala_login(username, password, provider_config or {})
+    if slug in ("moodle", "kgs"):
         result = studio_extended_adapters.login(slug, username, password, token, provider_config or {}, user_id)
         return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
                                       result.get("token", ""), extra=result.get("extra", {})))
