@@ -530,7 +530,9 @@ def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) ->
     visited: set = set()
     video_details_unavailable = ""
     linked_params = _periodic_linked_params(row, batch_id)
-    website_headers = {"Source": "website", "Origin": "https://periodicpathshala.akamai.net.in"}
+    # Match the official website helper: video-detail calls send Origin, while
+    # folder listing calls use the authenticated session headers without Source.
+    website_headers = {"Origin": "https://periodicpathshala.akamai.net.in"}
     # Bulk detail lookups must be paced like normal website navigation. Keep
     # the interval configurable, but never send a tight burst of requests.
     try:
