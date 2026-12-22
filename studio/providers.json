@@ -468,5 +468,21 @@
     ],
     "status": "web_api_ready",
     "notes": "Dedicated CSRF/cookie login and encrypted response parser. Configure UTK_AES_KEY and UTK_AES_IV on server; no embedded private cipher key. Live response shape requires verification."
+  },
+  {
+    "name": "Periodic Pathshala",
+    "slug": "periodic-pathshala",
+    "adapter": "appx",
+    "base_url": "https://periodicpathshalaapi.akamai.net.in",
+    "login_path": "/post/userLogin (source=website, extra_details=1)",
+    "batches_path": "/get/courselistnewv2",
+    "contents_path": "/get/coursenew_by_idv2 → /get/folder_contentsv3",
+    "auth_mode": "login_token",
+    "resource_types": [
+      "video",
+      "pdf"
+    ],
+    "status": "needs_live_verification",
+    "notes": "Dedicated website-compatible login and enrolled-course/folder traversal. Credentials remain in memory; authenticated live response and media fields require account smoke test."
   }
 ]
