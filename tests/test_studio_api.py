@@ -461,6 +461,54 @@ class StudioApiTests(unittest.TestCase):
 
 
 
+    def test_periodic_pathshala_video_detail_uses_course_routing_and_404_fallback(self):
+        class FakeResponse:
+            headers = {}
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self.payload = payload
+            def json(self):
+                return self.payload
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+                self.detail_modes = []
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/folder_contentsv3"):
+                    return FakeResponse(200, {"data": [{
+                        "id": "video-1", "Title": "Lesson 1", "material_type": "VIDEO"
+                    }]})
+                if url.endswith("/get/fetchVideoDetailsById"):
+                    self.detail_modes.append(dict(params))
+                    if params.get("folder_wise_course") == "1":
+                        return FakeResponse(404, {"message": "route not found"})
+                    return FakeResponse(200, {"data": {
+                        "Title": "Lesson 1",
+                        "download_link": "https://cdn.example.in/lesson-1.m3u8"
+                    }})
+                raise AssertionError("Unexpected Periodic Pathshala URL: " + url)
+
+        fake = FakeSession()
+        row = studio_provider_adapters.ProviderSession(
+            slug="periodic-pathshala", kind="periodicpathshala", http=fake,
+            user_id="u1", token="t1",
+            extra={"base": "https://periodicpathshalaapi.akamai.net.in",
+                   "catalog": {"batch-1": {"folder_wise_course": "1"}}},
+        )
+        with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
+            result = studio_provider_adapters._periodic_folder_extract(
+                row, "batch-1", "Test batch"
+            )
+
+        self.assertEqual(len(result["items"]), 1)
+        self.assertEqual(result["items"][0]["url"], "https://cdn.example.in/lesson-1.m3u8")
+        self.assertEqual([x["folder_wise_course"] for x in fake.detail_modes], ["1", "0"])
+        self.assertTrue(all(x.get("lc_app_api_url") == "" for x in fake.detail_modes))
+        self.assertFalse(result["warnings"])
+
+
 class YodhaDetailRefreshTests(unittest.TestCase):
     def test_retry_after_is_bounded_and_falls_back_to_backoff(self):
         class Response:
