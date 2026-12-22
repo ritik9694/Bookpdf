@@ -345,8 +345,153 @@ def _appx_universal_login(slug, username, password, token, provider_config, user
     ))
 
 
+
+def _periodic_pathshala_login(username: str, password: str, provider_config: Dict[str, Any]) -> Dict[str, Any]:
+    """Website-compatible login for Periodic Pathshala's authenticated API."""
+    base = str(provider_config.get("base_url") or "https://periodicpathshalaapi.akamai.net.in").rstrip("/")
+    parsed = urlparse(base)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.path not in ("", "/") or parsed.query:
+        raise ValueError("Periodic Pathshala requires its HTTPS API origin.")
+    if not username.strip() or not password:
+        raise ValueError("Enter your registered mobile/email and password.")
+    http = requests.Session()
+    http.headers.update({
+        "Origin": "https://periodicpathshala.akamai.net.in",
+        "Referer": "https://periodicpathshala.akamai.net.in/",
+        "Accept": "application/json, text/plain, */*",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+    })
+    response = http.post(base + "/post/userLogin",
+                         data={"email": username.strip(), "password": password,
+                               "source": "website", "extra_details": "1"},
+                         timeout=(8, 30))
+    payload = _json(response, "Periodic Pathshala website login")
+    auth = _find_token(payload)
+    uid = _find_user_id(payload)
+    if not auth and not http.cookies:
+        message = str(payload.get("message") or payload.get("msg") or "")
+        if "captcha" in message.lower():
+            raise ValueError("Periodic Pathshala requires a CAPTCHA challenge. CAPTCHA automation is not supported.")
+        raise ValueError("Website login response did not contain a session token or session cookie.")
+    if auth:
+        http.headers["Authorization"] = auth
+    if uid:
+        http.headers["User-ID"] = uid
+    http.headers["X-Requested-With"] = "XMLHttpRequest"
+    return _store(ProviderSession(
+        "periodic-pathshala", "periodicpathshala", http, uid, auth,
+        extra={"base": base, "catalog": {}},
+    ))
+
+
+def _periodic_rows(payload: Any) -> List[Dict[str, Any]]:
+    return [x for x in _find_array(payload) if isinstance(x, dict)]
+
+
+def _periodic_id(item: Dict[str, Any]) -> str:
+    for key in ("id", "course_id", "courseId", "courseid", "_id", "batch_id", "batchId"):
+        value = item.get(key)
+        if value not in (None, "") and not isinstance(value, (dict, list)):
+            return str(value)
+    return ""
+
+
+def _periodic_name(item: Dict[str, Any]) -> str:
+    return str(item.get("course_name") or item.get("courseName") or item.get("batch_name") or
+               item.get("batchName") or item.get("name") or item.get("title") or "Untitled batch")
+
+
+def _periodic_catalog(row: ProviderSession) -> List[Dict[str, str]]:
+    base = row.extra["base"]
+    payload = _json(row.http.get(base + "/get/courselistnewv2",
+                                 params={"start": "-1"}, timeout=30),
+                    "Periodic Pathshala enrolled batch list")
+    found: Dict[str, Dict[str, Any]] = {}
+    for item in _periodic_rows(payload):
+        ident = _periodic_id(item)
+        if ident:
+            found.setdefault(ident, item)
+    if not found:
+        raise ValueError("Periodic Pathshala returned no enrolled courses. Check account access or the website session.")
+    row.extra["catalog"] = found
+    return [{"id": ident, "name": _periodic_name(item)} for ident, item in found.items()]
+
+
+def _periodic_walk_resources(value: Any, items: list, seen_urls: set,
+                             subject: str = "", topic: str = "") -> None:
+    if len(items) >= MAX_ITEMS:
+        return
+    if isinstance(value, list):
+        for child in value:
+            _periodic_walk_resources(child, items, seen_urls, subject, topic)
+        return
+    if not isinstance(value, dict):
+        return
+    current_subject = str(value.get("subject_name") or value.get("subjectName") or subject)
+    current_topic = str(value.get("topic_name") or value.get("topicName") or
+                        value.get("title") or value.get("name") or topic)
+    title = str(value.get("title") or value.get("name") or value.get("topic_name") or "Lesson")
+    media_keys = ("video_url", "videoUrl", "download_link", "downloadLink", "embed_url",
+                  "embedUrl", "pdf_url", "pdfUrl", "pdf_link", "pdfLink", "file_url",
+                  "fileUrl", "document_url", "documentUrl", "url", "link")
+    for key in media_keys:
+        raw = value.get(key)
+        if isinstance(raw, str) and _safe_url(raw) and raw not in seen_urls:
+            seen_urls.add(raw)
+            kind = "pdf" if ("pdf" in key.lower() or urlparse(raw).path.lower().endswith(".pdf")) else "video"
+            _item(items, title, raw, kind, subject=current_subject, topic=current_topic)
+    for child in value.values():
+        if isinstance(child, (dict, list)):
+            _periodic_walk_resources(child, items, seen_urls, current_subject, current_topic)
+
+
+def _periodic_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Dict[str, Any]:
+    """Traverse accessible course folders; never bypass account permissions."""
+    base = row.extra["base"]
+    items: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+    seen_urls: set = set()
+    visited: set = set()
+    queue: List[tuple] = [("-1", "")]
+    while queue and len(visited) < 500 and len(items) < MAX_ITEMS:
+        parent_id, folder_name = queue.pop(0)
+        if parent_id in visited:
+            continue
+        visited.add(parent_id)
+        params = {"course_id": batch_id, "parent_id": parent_id,
+                  "windowsapp": "0", "start": "-1", "all_content": "1"}
+        try:
+            payload = _json(row.http.get(base + "/get/folder_contentsv3",
+                                         params=params, timeout=35),
+                            "Periodic Pathshala folder contents")
+        except Exception as exc:
+            warnings.append("Folder {} could not be read: {}".format(parent_id, str(exc)[:120]))
+            continue
+        rows = _periodic_rows(payload)
+        if not rows:
+            _periodic_walk_resources(payload, items, seen_urls, topic=folder_name)
+            continue
+        for item in rows:
+            _periodic_walk_resources(item, items, seen_urls, topic=folder_name)
+            kind = str(item.get("type") or item.get("content_type") or
+                       item.get("item_type") or item.get("file_type") or "").lower()
+            is_folder = (bool(item.get("is_folder")) or bool(item.get("isFolder")) or
+                         "folder" in kind or "directory" in kind)
+            child_id = str(item.get("folder_id") or item.get("folderId") or
+                           (item.get("id") if is_folder else "") or "")
+            if is_folder and child_id and child_id not in visited:
+                queue.append((child_id, str(item.get("name") or item.get("title") or folder_name)))
+    if len(visited) >= 500:
+        warnings.append("Stopped after the 500-folder safety limit.")
+    if len(items) >= MAX_ITEMS:
+        warnings.append("Stopped at the 12,000-resource safety limit.")
+    if not items:
+        warnings.append("No direct HTTP(S) video/PDF URLs were found in accessible folders. Some lessons may use app-only or protected playback.")
+    return {"batch": {"id": batch_id, "name": title}, "items": items, "warnings": warnings}
+
 def login(slug: str, username: str = "", password: str = "", token: str = "", provider_config: Optional[Dict[str, Any]] = None, user_id: str = "") -> Dict[str, Any]:
-    if slug in ("moodle", "kgs"):
+    if slug == "periodic-pathshala":\n        return _periodic_pathshala_login(username, password, provider_config or {})\n    if slug in ("moodle", "kgs"):
         result = studio_extended_adapters.login(slug, username, password, token, provider_config or {}, user_id)
         return _store(ProviderSession(slug, result["kind"], result["http"], result.get("user_id", ""),
                                       result.get("token", ""), extra=result.get("extra", {})))
@@ -1011,6 +1156,27 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
     warnings: List[str] = []
     title = "Batch " + batch_id
 
+    if row.kind == "periodicpathshala":
+        catalog = row.extra.get("catalog") or {}
+        selected = catalog.get(str(batch_id))
+        if selected is None:
+            _periodic_catalog(row)
+            selected = (row.extra.get("catalog") or {}).get(str(batch_id))
+        if selected is None:
+            raise ValueError("Selected batch is not in the authenticated Periodic Pathshala course list. Refresh batches.")
+        title = _periodic_name(selected)
+        try:
+            detail = _json(row.http.get(row.extra["base"] + "/get/coursenew_by_idv2",
+                                        params={"id": batch_id}, timeout=25),
+                           "Periodic Pathshala course detail")
+            detail_rows = _periodic_rows(detail)
+            if detail_rows:
+                title = _periodic_name(detail_rows[0])
+            elif isinstance(detail.get("data"), dict):
+                title = _periodic_name(detail["data"])
+        except Exception as exc:
+            warnings.append("Course detail unavailable; using catalogue title: " + str(exc)[:100])
+        return _periodic_folder_extract(row, batch_id, title)
     if row.kind == "vidyagram":
         base = "https://backend.vidyagramar.com"
         if batch_id == "VG-EBOOKS-PACK":
