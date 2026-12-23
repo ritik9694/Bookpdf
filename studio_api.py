@@ -278,6 +278,15 @@ class ProviderExtractIn(ProviderSessionIn):
     batch_id: str = Field(min_length=1, max_length=120)
 
 
+class ProviderMediaRefreshIn(ProviderSessionIn):
+    batch_id: str = Field(min_length=1, max_length=120)
+    source_item_id: str = Field(min_length=1, max_length=120)
+    source_parent_id: str = Field(default="-1", max_length=120)
+    source_page_start: int = Field(default=0, ge=0, le=20000)
+    source_kind: str = Field(min_length=1, max_length=24)
+    media_type: str = Field(pattern=r"^(pdf|video)$")
+
+
 @app.post("/api/adapters/{slug}/login")
 def provider_login(slug: str, payload: ProviderLoginIn):
     if slug == "mgconcept":
@@ -350,6 +359,21 @@ def provider_extract(slug: str, payload: ProviderExtractIn):
     except Exception as exc:
         logging.exception("Provider extraction failed for slug=%s batch_id=%s", slug, payload.batch_id)
         raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/adapters/{slug}/refresh-media")
+def provider_refresh_media(slug: str, payload: ProviderMediaRefreshIn):
+    try:
+        row = studio_provider_adapters._get(payload.session_id)
+        if row.slug != slug or slug != "yodha":
+            raise ValueError("This refresh endpoint is available only for Yodha.")
+        return studio_provider_adapters.refresh_yodha_media(
+            payload.session_id, payload.batch_id, payload.source_item_id,
+            payload.source_parent_id, payload.source_page_start,
+            payload.source_kind, payload.media_type,
+        )
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:240])
 
 
 @app.post("/api/adapters/{slug}/logout")
