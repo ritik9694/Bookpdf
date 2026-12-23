@@ -1117,6 +1117,8 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                 index = existing[1]
                 current_url = items[index]["url"]
                 current_query_penalty = 1 if "?" in current_url else 0
+                if encryption_key and not items[index].get("key"):
+                    items[index]["key"] = encryption_key
                 if (candidate[0], candidate[1]) > (existing[0], 1 - current_query_penalty):
                     items[index]["url"] = link
                     if encryption_key:
@@ -1132,6 +1134,10 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                 seen_media[media_key] = (candidate[0], len(items) - 1)
             return
         if link in seen_urls:
+            if encryption_key:
+                existing_item = next((item for item in items if item.get("url") == link), None)
+                if existing_item and not existing_item.get("key"):
+                    existing_item["key"] = encryption_key
             return
         seen_urls.add(link)
         _item(items, name, link, kind, subject=subject, topic=topic,
