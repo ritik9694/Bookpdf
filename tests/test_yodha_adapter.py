@@ -87,6 +87,7 @@ class YodhaSafeMediaTests(unittest.TestCase):
             http=http,
             user_id="user-1",
             token="test-token",
+            token="test-token",
             extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
         )
 
