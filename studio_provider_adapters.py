@@ -1687,7 +1687,10 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
             "source": "website",
             "Auth-Key": "appxapi",
             "Authorization": row.token,
-            "User-ID": row.user_id or "-2",
+            # The reference Yodha bearer-token flow deliberately sends an
+            # empty User-ID. Do not reintroduce the synthetic -2 fallback
+            # here after login has correctly preserved that empty identity.
+            "User-ID": row.user_id if row.slug == "yodha" else (row.user_id or "-2"),
         }
         subjects_by_id: Dict[str, Dict[str, Any]] = {}
         subject_errors = []
