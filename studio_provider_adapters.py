@@ -1222,20 +1222,20 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         for url, (_raw, media_kind) in zip(direct_urls, direct_raw)
                         if url and media_kind == "video"
                     )
-                    before_node_links = len(items)
                     # Keep PDF/document links even when the paired video URL is
                     # stale; one bad media rendition must not discard valid notes.
                     for raw, media_kind in direct_raw:
                         if media_kind == "pdf":
                             add_media(name, raw, "pdf", subject=parent_name,
                                       topic=name, faculty=faculty, sequence=sequence)
+                    before_video_links = len(items)
                     if not stale_yodha_host:
                         for raw, media_kind in direct_raw:
                             if media_kind != "pdf":
                                 add_media(name, raw, media_kind, subject=parent_name,
                                           topic=name, faculty=faculty, sequence=sequence)
-                        # Healthy folder-row URLs remain the preferred fast path.
-                        if len(items) > before_node_links:
+                        # Healthy folder-row video URLs remain the preferred fast path.
+                        if len(items) > before_video_links:
                             continue
 
                     # A stale CDN URL or expired ClassX edge token warrants one targeted detail lookup.
@@ -1320,8 +1320,9 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                             # host-only filtering discarded those valid refreshed URLs.
                             if stale_yodha_host and decoded in direct_urls:
                                 continue
-                            if urlparse(decoded).hostname == "static-db.appx.co.in":
-                                # Do not re-emit a different URL on the same dead host.
+                            if media_kind == "video" and urlparse(decoded).hostname == "static-db.appx.co.in":
+                                # Do not re-emit a different video URL on the known-dead legacy host.
+                                # PDF resources on that host are not discarded by this video-only rule.
                                 continue
                             before_detail = len(items)
                             add_media(detail_name, raw, media_kind, subject=parent_name,
