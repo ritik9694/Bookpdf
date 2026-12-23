@@ -1350,6 +1350,10 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                     base + "/get/fetchVideoDetailsById",
                                     params={"course_id": batch_id, "video_id": node_id,
                                             "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
+                                    # The reference AppX v2/v3 handlers call the detail endpoint
+                                    # with source=website, even when the folder tree itself uses
+                                    # the Windows profile. Keep the two request profiles separate.
+                                    headers=_appx_legacy_headers(row),
                                     timeout=(10, 60),
                                 )
                             except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
@@ -1517,6 +1521,7 @@ def refresh_yodha_media(session_id: str, batch_id: str, source_item_id: str,
             base + "/get/fetchVideoDetailsById",
             params={"course_id": batch_id, "video_id": source_item_id,
                     "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
+            headers=_appx_legacy_headers(row),
             timeout=(8, 25),
         )
         if getattr(response, "status_code", 0) == 429:
@@ -1713,7 +1718,15 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         # Match the reference TXT-EXTRACTOR AppX V3 flow:
         # GET /get/allsubjectfrmlivecourseclass?courseid=<batch_id>&start=-1.
         # Yodha's host returns HTTP 200 with data=[] when start=-1 is omitted.
-        subject_modes = ("",) if row.slug == "yodha" or config.get("legacy_appx_flow") else ("0", "1", "")
+        # Folder-wise Yodha batches (folder_wise_course=1) are served by the
+        # folder_contentsv3 tree, not the legacy subject/topic catalogue. The
+        # reference AppX folder extractor also does not require allsubject... for
+        # these batches. Avoid a guaranteed empty-data warning and redundant call.
+        yodha_folder_only = (
+            row.slug == "yodha" and str(catalog_meta.get("folder_wise_course") or "") == "1"
+        )
+        subject_modes = (() if yodha_folder_only else
+                         ("",) if row.slug == "yodha" or config.get("legacy_appx_flow") else ("0", "1", ""))
         for course_candidate in course_candidates:
             for folder_mode in subject_modes:
                 params = {"courseid": course_candidate}
@@ -1751,7 +1764,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
             if subjects_by_id:
                 break
         subjects = list(subjects_by_id.values())
-        if not subjects:
+        if not subjects and not yodha_folder_only:
             detail = (" | ".join(subject_shapes[-6:]) if subject_shapes else
                       subject_errors[-1] if subject_errors else
                       "No response metadata was available.")
