@@ -1330,8 +1330,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                 video_response = row.http.get(
                                     base + "/get/fetchVideoDetailsById",
                                     params={"course_id": batch_id, "video_id": node_id,
-                                            "folder_wise_course": "0" if row.slug == "yodha" else "1",
-                                            "lc_app_api_url": "", "ytflag": "0"},
+                                            "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
                                     timeout=(10, 60),
                                 )
                             except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
