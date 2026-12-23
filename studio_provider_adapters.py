@@ -1349,7 +1349,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                 video_response = row.http.get(
                                     base + "/get/fetchVideoDetailsById",
                                     params={"course_id": batch_id, "video_id": node_id,
-                                            "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
+                                            "folder_wise_course": "0", "lc_app_api_url": "", "ytflag": "0"},
                                     # The reference AppX v2/v3 handlers call the detail endpoint
                                     # with source=website, even when the folder tree itself uses
                                     # the Windows profile. Keep the two request profiles separate.
@@ -1520,7 +1520,7 @@ def refresh_yodha_media(session_id: str, batch_id: str, source_item_id: str,
         response = row.http.get(
             base + "/get/fetchVideoDetailsById",
             params={"course_id": batch_id, "video_id": source_item_id,
-                    "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
+                    "folder_wise_course": "0", "lc_app_api_url": "", "ytflag": "0"},
             headers=_appx_legacy_headers(row),
             timeout=(8, 25),
         )

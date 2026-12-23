@@ -27,6 +27,7 @@ class FakeYodhaSession:
     def __init__(self):
         self.headers = {}
         self.detail_calls = 0
+        self.detail_params = []
 
     def get(self, url, params=None, **kwargs):
         params = params or {}
@@ -73,6 +74,7 @@ class FakeYodhaSession:
             ]})
         if url.endswith("/get/fetchVideoDetailsById"):
             self.detail_calls += 1
+            self.detail_params.append(dict(params))
             return FakeResponse({"message": "rate limited"}, status_code=429,
                                 headers={"Retry-After": "60"})
         raise AssertionError("Unexpected Yodha request: " + url)
@@ -111,6 +113,7 @@ class YodhaSafeMediaTests(unittest.TestCase):
         self.assertEqual(keyed_item["key"], "0123456789abcdef")
         self.assertFalse(any("old.m3u8" in item["url"] for item in items))
         self.assertEqual(http.detail_calls, 2)
+        self.assertTrue(all(p.get("folder_wise_course") == "0" for p in http.detail_params))
         self.assertTrue(any("HTTP 429" in warning and "after 1 retries" in warning
                             for warning in result["warnings"]))
         pdf_item = next(item for item in items if item["url"].endswith("/document/22?sig=ok"))
@@ -120,6 +123,8 @@ class YodhaSafeMediaTests(unittest.TestCase):
     def test_refresh_yodha_pdf_and_video_urls_from_authenticated_sources(self):
         class RefreshSession:
             headers = {}
+            def __init__(self):
+                self.detail_params = []
             def get(self, url, params=None, **kwargs):
                 params = params or {}
                 if url.endswith("/get/folder_contentsv3"):
@@ -130,6 +135,7 @@ class YodhaSafeMediaTests(unittest.TestCase):
                          "pdf_link2": "https://static-db-v2.appx.co.in/document/secondary-fresh.pdf?Expires=1999999999"},
                     ]})
                 if url.endswith("/get/fetchVideoDetailsById"):
+                    self.detail_params.append(dict(params or {}))
                     return FakeResponse({"data": {
                         "pdfUrl": "https://static-db-v2.appx.co.in/notes/fresh.pdf?Expires=1999999999",
                         "download_link": "https://transcoded-videos-v2.classx.co.in/video/fresh.m3u8"
@@ -150,6 +156,7 @@ class YodhaSafeMediaTests(unittest.TestCase):
         self.assertIn("secondary-fresh.pdf", pdf2["url"])
         self.assertIn("fresh.pdf", video_pdf["url"])
         self.assertIn("fresh.m3u8", video["url"])
+        self.assertTrue(all(p.get("folder_wise_course") == "0" for p in row.http.detail_params))
 
 
     def test_detail_ceiling_warning_is_reported_once_with_deferred_count(self):
