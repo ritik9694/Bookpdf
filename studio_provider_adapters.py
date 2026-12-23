@@ -1572,6 +1572,19 @@ def refresh_yodha_media(session_id: str, batch_id: str, source_item_id: str,
 
 
 
+def _appx_legacy_headers(row: ProviderSession) -> Dict[str, str]:
+    """Build the website-profile headers for legacy AppX subject/topic APIs."""
+    return {
+        "Client-Service": "Appx",
+        "source": "website",
+        "Auth-Key": "appxapi",
+        "Authorization": row.token,
+        # The reference Yodha bearer-token flow deliberately sends an
+        # empty User-ID. Other AppX tenants retain the conventional -2 fallback.
+        "User-ID": row.user_id if row.slug == "yodha" else (row.user_id or "-2"),
+    }
+
+
 def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
     row = _get(session_id)
     if row.kind == "videocrypt":
@@ -1682,16 +1695,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         # TXT-EXTRACTOR flow use source=website. The folder-tree extractor above
         # deliberately switches the shared session to Source=windows; do not let
         # that Windows profile leak into the legacy V3 fallback requests.
-        legacy_headers = {
-            "Client-Service": "Appx",
-            "source": "website",
-            "Auth-Key": "appxapi",
-            "Authorization": row.token,
-            # The reference Yodha bearer-token flow deliberately sends an
-            # empty User-ID. Do not reintroduce the synthetic -2 fallback
-            # here after login has correctly preserved that empty identity.
-            "User-ID": row.user_id if row.slug == "yodha" else (row.user_id or "-2"),
-        }
+        legacy_headers = _appx_legacy_headers(row)
         subjects_by_id: Dict[str, Dict[str, Any]] = {}
         subject_errors = []
         subject_shapes = []
