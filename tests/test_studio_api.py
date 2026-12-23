@@ -824,9 +824,10 @@ class YodhaDetailRefreshTests(unittest.TestCase):
         )
         with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
             result = studio_provider_adapters._yodha_folder_extract(row, "batch-1", "Test batch")
-        self.assertEqual(fake.detail_calls, 1)
+        self.assertEqual(fake.detail_calls, 2)
         self.assertEqual(result["items"], [])
-        self.assertTrue(any("stale CDN URLs were excluded" in warning for warning in result["warnings"]))
+        self.assertTrue(any("stale CDN URLs were excluded" in warning and "after 1 retries" in warning
+                            for warning in result["warnings"]))
 
     def test_periodic_pathshala_media_aliases_linked_fields_and_504_retry(self):
         row = studio_provider_adapters.ProviderSession(
