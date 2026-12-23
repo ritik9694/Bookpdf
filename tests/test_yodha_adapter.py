@@ -251,6 +251,7 @@ class YodhaSafeMediaTests(unittest.TestCase):
                     return FakeResponse({"data": []})
                 if url.endswith("/get/allsubjectfrmlivecourseclass"):
                     self.subject_params = dict(params)
+                    self.subject_headers = kwargs.get("headers") or {}
                     if params.get("start") == "-1":
                         return FakeResponse({"data": [{"subjectid": "subject-1", "subject_name": "Maths"}]})
                     return FakeResponse({"data": []})
@@ -272,6 +273,8 @@ class YodhaSafeMediaTests(unittest.TestCase):
         ):
             result = adapters.extract("test-session", "161")
         self.assertEqual(http.subject_params, {"courseid": "161", "start": "-1"})
+        self.assertEqual(http.subject_headers.get("source"), "website")
+        self.assertEqual(http.subject_headers.get("Authorization"), "test-token")
         self.assertFalse(any("No subjects returned" in warning for warning in result["warnings"]))
 
     def test_folder_retries_503_and_504_then_imports_without_duplicates(self):
