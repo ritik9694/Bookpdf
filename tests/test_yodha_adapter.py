@@ -1,0 +1,91 @@
+import unittest
+from unittest.mock import patch
+
+import studio_provider_adapters as adapters
+
+
+class FakeResponse:
+    def __init__(self, payload=None, status_code=200, headers=None):
+        self.payload = payload or {}
+        self.status_code = status_code
+        self.headers = headers or {}
+
+    def json(self):
+        return self.payload
+
+
+class FakeYodhaSession:
+    def __init__(self):
+        self.headers = {}
+        self.detail_calls = 0
+
+    def get(self, url, params=None, **kwargs):
+        params = params or {}
+        if url.endswith("/get/coursenew_by_idv2"):
+            return FakeResponse({"data": [{"course_name": "Yodha demo batch"}]})
+        if url.endswith("/get/folder_contentsv3"):
+            if params.get("parent_id") != "-1":
+                return FakeResponse({"data": []})
+            return FakeResponse({"data": [
+                {
+                    "id": "video-healthy",
+                    "material_type": "VIDEO",
+                    "Title": "Lecture with notes",
+                    "download_link": "https://appxcontent.kaxa.in/videos/720p/lesson.m3u8?sig=ok",
+                    "pdf_link": "https://static-db-v2.appx.co.in/download/notes?id=21&sig=ok",
+                },
+                {
+                    "id": "video-stale",
+                    "material_type": "VIDEO",
+                    "Title": "Stale lecture",
+                    "download_link": "https://static-db.appx.co.in/videos/720p/old.m3u8?sig=expired",
+                },
+                {
+                    "id": "pdf-22",
+                    "material_type": "PDF",
+                    "Title": "Separate notes",
+                    "pdfUrl": "https://static-db-v2.appx.co.in/document/22?sig=ok",
+                    "download_links": [
+                        {"path": "https://static-db-v2.appx.co.in/document/23?sig=ok"}
+                    ],
+                },
+            ]})
+        if url.endswith("/get/fetchVideoDetailsById"):
+            self.detail_calls += 1
+            return FakeResponse({"message": "rate limited"}, status_code=429,
+                                headers={"Retry-After": "60"})
+        raise AssertionError("Unexpected Yodha request: " + url)
+
+
+class YodhaSafeMediaTests(unittest.TestCase):
+    def test_pdf_links_survive_stale_video_and_429_stops_detail_retries(self):
+        http = FakeYodhaSession()
+        row = adapters.ProviderSession(
+            slug="yodha",
+            kind="appx_universal",
+            http=http,
+            user_id="user-1",
+            token="test-token",
+            extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
+        )
+
+        with patch.object(adapters.time, "sleep", lambda _seconds: None):
+            result = adapters._yodha_folder_extract(row, "batch-1", "Demo")
+
+        items = result["items"]
+        by_name = {item["name"]: item for item in items}
+        self.assertIn("Lecture with notes", by_name)
+        self.assertEqual(by_name["Lecture with notes"]["type"], "video")
+        self.assertTrue(any(item["type"] == "pdf" and "notes?id=21" in item["url"]
+                            for item in items))
+        self.assertTrue(any(item["type"] == "pdf" and "/document/22" in item["url"]
+                            for item in items))
+        self.assertTrue(any(item["type"] == "pdf" and "/document/23" in item["url"]
+                            for item in items))
+        self.assertFalse(any("old.m3u8" in item["url"] for item in items))
+        self.assertEqual(http.detail_calls, 1)
+        self.assertTrue(any("HTTP 429" in warning for warning in result["warnings"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
