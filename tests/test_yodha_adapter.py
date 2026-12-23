@@ -1,7 +1,16 @@
+import base64
 import unittest
 from unittest.mock import patch
 
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import pad
+
 import studio_provider_adapters as adapters
+
+
+def encrypt_appx(value):
+    cipher = AES.new(b"638udh3829162018", AES.MODE_CBC, b"fedcba9876543210")
+    return base64.b64encode(cipher.encrypt(pad(value.encode("utf-8"), AES.block_size))).decode("ascii")
 
 
 class FakeResponse:
@@ -33,6 +42,7 @@ class FakeYodhaSession:
                     "Title": "Lecture with notes",
                     "download_link": "https://appxcontent.kaxa.in/videos/720p/lesson.m3u8?sig=ok",
                     "pdf_link": "https://static-db-v2.appx.co.in/download/notes?id=21&sig=ok",
+                    "pdf_link2": "https://static-db-v2.appx.co.in/download/notes-secondary?id=22&sig=ok",
                 },
                 {
                     "id": "video-stale",
@@ -41,10 +51,21 @@ class FakeYodhaSession:
                     "download_link": "https://static-db.appx.co.in/videos/720p/old.m3u8?sig=expired",
                 },
                 {
+                    "id": "video-keyed",
+                    "material_type": "VIDEO",
+                    "Title": "Encrypted key lecture",
+                    "download_link": encrypt_appx("https://cdn.example.in/keyed/720p/lesson.m3u8"),
+                    "encrypted_links": [{
+                        "path": encrypt_appx("https://cdn.example.in/keyed/720p/lesson.m3u8"),
+                        "key": encrypt_appx(base64.b64encode(b"0123456789abcdef").decode("ascii")),
+                    }],
+                },
+                {
                     "id": "pdf-22",
                     "material_type": "PDF",
                     "Title": "Separate notes",
                     "pdfUrl": "https://static-db-v2.appx.co.in/document/22?sig=ok",
+                    "pdf_link2": "https://static-db-v2.appx.co.in/document/22-secondary?sig=ok",
                     "download_links": [
                         {"path": "https://static-db-v2.appx.co.in/document/23?sig=ok"}
                     ],
@@ -77,10 +98,17 @@ class YodhaSafeMediaTests(unittest.TestCase):
                             for item in items))
         self.assertTrue(any(item["type"] == "pdf" and "notes?id=21" in item["url"]
                             for item in items))
+        self.assertTrue(any(item["type"] == "pdf" and "notes-secondary?id=22" in item["url"]
+                            for item in items))
         self.assertTrue(any(item["type"] == "pdf" and "/document/22" in item["url"]
                             for item in items))
         self.assertTrue(any(item["type"] == "pdf" and "/document/23" in item["url"]
                             for item in items))
+        self.assertTrue(any(item["type"] == "pdf" and "/document/22-secondary" in item["url"]
+                            for item in items))
+        keyed_item = next(item for item in items if item["name"] == "Encrypted key lecture")
+        self.assertEqual(keyed_item["url"], "https://cdn.example.in/keyed/720p/lesson.m3u8")
+        self.assertEqual(keyed_item["key"], "0123456789abcdef")
         self.assertFalse(any("old.m3u8" in item["url"] for item in items))
         self.assertEqual(http.detail_calls, 1)
         self.assertTrue(any("HTTP 429" in warning for warning in result["warnings"]))
@@ -94,10 +122,12 @@ class YodhaSafeMediaTests(unittest.TestCase):
             def get(self, url, params=None, **kwargs):
                 params = params or {}
                 if url.endswith("/get/folder_contentsv3"):
-                    return FakeResponse({"data": [{
-                        "id": "pdf-22", "material_type": "PDF",
-                        "pdfUrl": "https://static-db-v2.appx.co.in/document/fresh?Expires=1999999999"
-                    }]})
+                    return FakeResponse({"data": [
+                        {"id": "pdf-22", "material_type": "PDF",
+                         "pdfUrl": "https://static-db-v2.appx.co.in/document/fresh?Expires=1999999999"},
+                        {"id": "pdf-23", "material_type": "PDF",
+                         "pdf_link2": "https://static-db-v2.appx.co.in/document/secondary-fresh.pdf?Expires=1999999999"},
+                    ]})
                 if url.endswith("/get/fetchVideoDetailsById"):
                     return FakeResponse({"data": {
                         "pdfUrl": "https://static-db-v2.appx.co.in/notes/fresh.pdf?Expires=1999999999",
@@ -112,9 +142,11 @@ class YodhaSafeMediaTests(unittest.TestCase):
         )
         with patch.object(adapters, "_get", lambda _sid: row):
             pdf = adapters.refresh_yodha_media("session", "batch-1", "pdf-22", "-1", 0, "PDF", "pdf")
+            pdf2 = adapters.refresh_yodha_media("session", "batch-1", "pdf-23", "-1", 0, "PDF", "pdf")
             video_pdf = adapters.refresh_yodha_media("session", "batch-1", "video-1", "-1", 0, "VIDEO", "pdf")
             video = adapters.refresh_yodha_media("session", "batch-1", "video-1", "-1", 0, "VIDEO", "video")
         self.assertIn("fresh?Expires=", pdf["url"])
+        self.assertIn("secondary-fresh.pdf", pdf2["url"])
         self.assertIn("fresh.pdf", video_pdf["url"])
         self.assertIn("fresh.m3u8", video["url"])
 
