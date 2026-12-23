@@ -379,5 +379,43 @@ class YodhaSafeMediaTests(unittest.TestCase):
         self.assertTrue(any(x["type"] == "pdf" and x["url"] == "https://cdn.example.in/docs/secondary.pdf"
                             for x in result["items"]))
 
+    def test_yodha_raw_token_uses_reference_empty_user_id(self):
+        class LoginSession:
+            def __init__(self):
+                self.headers = {}
+        http = LoginSession()
+        with patch.object(adapters.cloudscraper, "create_scraper", return_value=http):
+            result = adapters._appx_universal_login(
+                "yodha", "", "", "opaque-access-token", {"base_url": "https://yodhaappapi.classx.co.in"}, ""
+            )
+        row = adapters._get(result["session_id"])
+        self.assertEqual(row.user_id, "")
+        self.assertEqual(row.http.headers.get("User-ID"), "")
+        self.assertEqual(row.http.headers.get("Authorization"), "opaque-access-token")
+
+    def test_yodha_batches_use_reference_purchases_catalogue(self):
+        class PurchaseSession:
+            headers = {"User-ID": "", "Authorization": "token"}
+            def __init__(self):
+                self.calls = []
+            def get(self, url, params=None, **kwargs):
+                self.calls.append((url, params or {}))
+                if url.endswith("/get/get_all_purchases"):
+                    return FakeResponse({"data": [{
+                        "coursedt": [{"id": 161, "course_name": "परिणाम Batch CGL Mains 2026"}]
+                    }]})
+                raise AssertionError("Unexpected Yodha catalogue request: " + url)
+
+        http = PurchaseSession()
+        row = adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=http,
+            user_id="", token="opaque-access-token",
+            extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
+        )
+        with patch.object(adapters, "_get", lambda _sid: row):
+            result = adapters.batches("test-session")
+        self.assertEqual(result, [{"id": "161", "name": "परिणाम Batch CGL Mains 2026"}])
+        self.assertEqual(http.calls[0][1], {"userid": "", "item_type": "10"})
+
 if __name__ == "__main__":
     unittest.main()

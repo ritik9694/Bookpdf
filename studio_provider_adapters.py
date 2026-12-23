@@ -361,14 +361,20 @@ def _appx_universal_login(slug, username, password, token, provider_config, user
         if not auth:
             raise ValueError("AppX login failed: " + (errors[-1] if errors else "no supported login response"))
     else:
-        try:
-            part = auth.split(".")[1]
-            part += "=" * (-len(part) % 4)
-            claims = json.loads(base64.urlsafe_b64decode(part.encode()).decode())
-            uid = str(claims.get("userid") or claims.get("user_id") or
-                      claims.get("userId") or user_id or "-2")
-        except Exception:
-            uid = str(user_id or "-2")
+        # The reference Yodha AppX token flow sends an empty User-ID header.
+        # A synthetic "-2" (or guessed JWT claim) can make legacy subject
+        # requests return data=[] despite the token being accepted elsewhere.
+        if slug == "yodha":
+            uid = str(user_id or "").strip()
+        else:
+            try:
+                part = auth.split(".")[1]
+                part += "=" * (-len(part) % 4)
+                claims = json.loads(base64.urlsafe_b64decode(part.encode()).decode())
+                uid = str(claims.get("userid") or claims.get("user_id") or
+                          claims.get("userId") or user_id or "-2")
+            except Exception:
+                uid = str(user_id or "-2")
     http.headers.update({
         "Client-Service": "Appx", "Auth-Key": "appxapi", "User-ID": uid,
         "Authorization": auth, "User_app_category": "", "Language": "en",
@@ -918,17 +924,30 @@ def batches(session_id: str) -> List[Dict[str, str]]:
             for item in _find_array(payload):
                 if not isinstance(item, dict):
                     continue
-                ident = str(item.get("id") or item.get("courseid") or
-                            item.get("course_id") or item.get("courseId") or "")
-                if ident:
-                    rows_by_id.setdefault(ident, item)
-        
+                candidates = [item]
+                # Yodha's reference extractor reads purchased courses from
+                # get_all_purchases.data[].coursedt[] rather than mycoursev2.
+                nested = item.get("coursedt")
+                if isinstance(nested, list):
+                    candidates.extend(x for x in nested if isinstance(x, dict))
+                for course in candidates:
+                    ident = str(course.get("id") or course.get("courseid") or
+                                course.get("course_id") or course.get("courseId") or "")
+                    if ident:
+                        rows_by_id.setdefault(ident, course)
 
         # Fast path: the normal AppX v2 catalog with folder_wise_course=0.
         # Older code always made six serial requests even after finding batches,
         # leaving the UI waiting on slow/unsupported fallback endpoints.
-        if (row.extra.get("provider_config", {}).get("legacy_appx_flow")):
-            # Match the original txtExtractor generic AppX handler: /get/mycourse?userid=...
+        if row.slug == "yodha":
+            # Match the reference AppX V3 flow: purchased courses first,
+            # then the legacy website course list as fallback.
+            probes = [
+                ("/get/get_all_purchases", {"userid": row.user_id, "item_type": "10"}),
+                ("/get/mycourseweb", {"userid": row.user_id}),
+            ]
+        elif row.extra.get("provider_config", {}).get("legacy_appx_flow"):
+            # Match the original txtExtractor generic AppX handler.
             probes = [
                 ("/get/mycourse", {"userid": row.user_id}),
                 ("/get/mycoursev2", {"userid": row.user_id}),
