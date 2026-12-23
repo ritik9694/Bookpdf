@@ -191,5 +191,107 @@ class YodhaSafeMediaTests(unittest.TestCase):
         self.assertIn("2 additional stale/missing video row(s)", ceiling_warnings[0])
 
 
+
+    def test_folder_retries_503_and_504_then_imports_without_duplicates(self):
+        class FlakyFolderSession:
+            def __init__(self):
+                self.headers = {}
+                self.folder_calls = 0
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/coursenew_by_idv2"):
+                    return FakeResponse({"data": [{"course_name": "Retry batch"}]})
+                if url.endswith("/get/folder_contentsv3"):
+                    self.folder_calls += 1
+                    if self.folder_calls == 1:
+                        return FakeResponse({}, status_code=503)
+                    if self.folder_calls == 2:
+                        return FakeResponse({}, status_code=504)
+                    return FakeResponse({"data": [{
+                        "id": "healthy-video", "material_type": "VIDEO",
+                        "Title": "Recovered lesson",
+                        "download_link": "https://transcoded-videos-v2.classx.co.in/videos/720p/recovered.m3u8"
+                    }]})
+                raise AssertionError(url)
+
+        http = FlakyFolderSession()
+        row = adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=http,
+            extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
+        )
+        with patch.object(adapters.time, "sleep", lambda _seconds: None):
+            result = adapters._yodha_folder_extract(row, "batch-1", "Demo")
+        self.assertEqual(http.folder_calls, 3)
+        self.assertEqual(sum(x["url"].endswith("recovered.m3u8") for x in result["items"]), 1)
+        self.assertFalse(any("could not be read" in warning for warning in result["warnings"]))
+
+    def test_folder_reports_persistent_gateway_failure_after_bounded_retries(self):
+        class DownFolderSession:
+            def __init__(self):
+                self.headers = {}
+                self.folder_calls = 0
+            def get(self, url, params=None, **kwargs):
+                if url.endswith("/get/coursenew_by_idv2"):
+                    return FakeResponse({"data": [{"course_name": "Unavailable batch"}]})
+                if url.endswith("/get/folder_contentsv3"):
+                    self.folder_calls += 1
+                    return FakeResponse({}, status_code=503)
+                raise AssertionError(url)
+
+        http = DownFolderSession()
+        row = adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=http,
+            extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
+        )
+        with patch.object(adapters.time, "sleep", lambda _seconds: None):
+            result = adapters._yodha_folder_extract(row, "batch-1", "Demo")
+        self.assertEqual(http.folder_calls, 4)
+        self.assertTrue(any("HTTP 503" in warning and "page 0" in warning
+                            for warning in result["warnings"]))
+
+    def test_video_details_retries_503_504_and_decodes_path_key_and_secondary_pdf(self):
+        class FlakyDetailSession:
+            def __init__(self):
+                self.headers = {}
+                self.detail_calls = 0
+            def get(self, url, params=None, **kwargs):
+                if url.endswith("/get/coursenew_by_idv2"):
+                    return FakeResponse({"data": [{"course_name": "Encrypted batch"}]})
+                if url.endswith("/get/folder_contentsv3"):
+                    return FakeResponse({"data": [{
+                        "id": "encrypted-video", "material_type": "VIDEO",
+                        "Title": "Encrypted lesson",
+                        "download_link": "https://static-db.appx.co.in/videos/old.m3u8"
+                    }]})
+                if url.endswith("/get/fetchVideoDetailsById"):
+                    self.detail_calls += 1
+                    if self.detail_calls == 1:
+                        return FakeResponse({}, status_code=503)
+                    if self.detail_calls == 2:
+                        return FakeResponse({}, status_code=504)
+                    return FakeResponse({"data": {
+                        "Title": "Encrypted lesson",
+                        "encrypted_links": [{
+                            "path": encrypt_appx("https://cdn.example.in/video/lesson.m3u8"),
+                            "key": encrypt_appx(base64.b64encode(b"0123456789abcdef").decode("ascii"))
+                        }],
+                        "pdf_link2": encrypt_appx("https://cdn.example.in/docs/secondary.pdf")
+                    }})
+                raise AssertionError(url)
+
+        http = FlakyDetailSession()
+        row = adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=http,
+            extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
+        )
+        with patch.object(adapters.time, "sleep", lambda _seconds: None):
+            result = adapters._yodha_folder_extract(row, "batch-1", "Demo")
+        self.assertEqual(http.detail_calls, 3)
+        video = next(x for x in result["items"] if x["type"] == "video")
+        self.assertEqual(video["url"], "https://cdn.example.in/video/lesson.m3u8")
+        self.assertEqual(video.get("key"), "0123456789abcdef")
+        self.assertTrue(any(x["type"] == "pdf" and x["url"] == "https://cdn.example.in/docs/secondary.pdf"
+                            for x in result["items"]))
+
 if __name__ == "__main__":
     unittest.main()
