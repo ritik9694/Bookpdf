@@ -183,7 +183,9 @@ class YodhaSafeMediaTests(unittest.TestCase):
             slug="yodha", kind="appx_universal", http=http,
             extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
         )
-        with patch.object(adapters.time, "sleep", lambda _seconds: None):
+        with patch.object(adapters.time, "sleep", lambda _seconds: None), patch.dict(
+            adapters.os.environ, {"YODHA_DETAIL_MAX_LOOKUPS": "32"}
+        ):
             result = adapters._yodha_folder_extract(row, "batch-1", "Demo")
         ceiling_warnings = [w for w in result["warnings"] if "safety ceiling" in w.lower()]
         self.assertEqual(http.detail_calls, 32)
@@ -191,6 +193,86 @@ class YodhaSafeMediaTests(unittest.TestCase):
         self.assertIn("2 additional stale/missing video row(s)", ceiling_warnings[0])
 
 
+
+    def test_default_detail_ceiling_refreshes_all_120_stale_rows(self):
+        class LargeBatchSession:
+            def __init__(self):
+                self.headers = {}
+                self.detail_calls = 0
+                self.nodes = [
+                    {"id": "video-{}".format(i), "material_type": "VIDEO",
+                     "Title": "Lecture {}".format(i),
+                     "download_link": "https://static-db.appx.co.in/old/{}.m3u8".format(i)}
+                    for i in range(120)
+                ]
+
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/coursenew_by_idv2"):
+                    return FakeResponse({"data": [{"course_name": "Large Yodha batch"}]})
+                if url.endswith("/get/folder_contentsv3"):
+                    start = int(params.get("start", 0))
+                    return FakeResponse({"data": self.nodes[start:start + 20]})
+                if url.endswith("/get/fetchVideoDetailsById"):
+                    self.detail_calls += 1
+                    ident = params.get("video_id")
+                    return FakeResponse({"data": {
+                        "download_link": "https://transcoded-videos-v2.classx.co.in/videos/720p/{}.m3u8".format(ident)
+                    }})
+                raise AssertionError("Unexpected Yodha request: " + url)
+
+        http = LargeBatchSession()
+        row = adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=http,
+            extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
+        )
+        with patch.object(adapters.time, "sleep", lambda _seconds: None), patch.dict(
+            adapters.os.environ, {}, clear=False
+        ):
+            adapters.os.environ.pop("YODHA_DETAIL_MAX_LOOKUPS", None)
+            result = adapters._yodha_folder_extract(row, "batch-1", "Demo")
+        self.assertEqual(http.detail_calls, 120)
+        self.assertEqual(sum(x["type"] == "video" for x in result["items"]), 120)
+        self.assertFalse(any("safety ceiling" in warning.lower() for warning in result["warnings"]))
+
+    def test_yodha_subject_request_uses_reference_start_minus_one_contract(self):
+        class SubjectSession:
+            def __init__(self):
+                self.headers = {}
+                self.subject_params = None
+
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/coursenew_by_idv2"):
+                    return FakeResponse({"data": [{"course_name": "Subject test batch"}]})
+                if url.endswith("/get/folder_contentsv3"):
+                    return FakeResponse({"data": []})
+                if url.endswith("/get/course_by_id"):
+                    return FakeResponse({"data": []})
+                if url.endswith("/get/allsubjectfrmlivecourseclass"):
+                    self.subject_params = dict(params)
+                    if params.get("start") == "-1":
+                        return FakeResponse({"data": [{"subjectid": "subject-1", "subject_name": "Maths"}]})
+                    return FakeResponse({"data": []})
+                if url.endswith("/get/alltopicfrmlivecourseclass"):
+                    return FakeResponse({"data": [{"topicid": "topic-1", "topic_name": "Algebra"}]})
+                if url.endswith("/get/allconceptfrmlivecourseclass"):
+                    return FakeResponse({"data": []})
+                if url.endswith("/get/livecourseclassbycoursesubtopconceptapiv3"):
+                    return FakeResponse({"data": []})
+                raise AssertionError("Unexpected Yodha request: " + url)
+
+        http = SubjectSession()
+        row = adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=http,
+            extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
+        )
+        with patch.object(adapters, "_get", lambda _session_id: row), patch.object(
+            adapters.time, "sleep", lambda _seconds: None
+        ):
+            result = adapters.extract("test-session", "161")
+        self.assertEqual(http.subject_params, {"courseid": "161", "start": "-1"})
+        self.assertFalse(any("No subjects returned" in warning for warning in result["warnings"]))
 
     def test_folder_retries_503_and_504_then_imports_without_duplicates(self):
         class FlakyFolderSession:

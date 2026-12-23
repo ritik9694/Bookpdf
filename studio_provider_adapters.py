@@ -1151,9 +1151,9 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
     # repeatedly requesting stale media. Direct folder URLs and the legacy
     # subject/topic fallback are still collected independently.
     try:
-        max_detail_lookups = max(1, min(int(os.environ.get("YODHA_DETAIL_MAX_LOOKUPS", "32")), 2000))
+        max_detail_lookups = max(1, min(int(os.environ.get("YODHA_DETAIL_MAX_LOOKUPS", "200")), 2000))
     except (TypeError, ValueError):
-        max_detail_lookups = 32
+        max_detail_lookups = 200
     try:
         detail_min_interval = max(3.0, min(float(os.environ.get("YODHA_DETAIL_MIN_INTERVAL", "3.0")), 15.0))
     except (TypeError, ValueError):
@@ -1673,14 +1673,15 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     course_candidates.append(value)
         if str(batch_id) not in course_candidates:
             course_candidates.append(str(batch_id))
-        # Match the original txtExtractor AppX subject request exactly:
-        # GET /get/allsubjectfrmlivecourseclass?courseid=<batch_id>.
-        # Do not add start, userid or folder_wise_course here; Yodha returns an
-        # empty data array when probed with those non-original query parameters.
+        # Match the reference TXT-EXTRACTOR AppX V3 flow:
+        # GET /get/allsubjectfrmlivecourseclass?courseid=<batch_id>&start=-1.
+        # Yodha's host returns HTTP 200 with data=[] when start=-1 is omitted.
         subject_modes = ("",) if row.slug == "yodha" or config.get("legacy_appx_flow") else ("0", "1", "")
         for course_candidate in course_candidates:
             for folder_mode in subject_modes:
                 params = {"courseid": course_candidate}
+                if row.slug == "yodha":
+                    params["start"] = "-1"
                 if folder_mode:
                     params["folder_wise_course"] = folder_mode
                 try:
@@ -1810,7 +1811,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                                 name = _appx_value(resource, "Title", "title", "name", "class_name")
                                 video_raw = _appx_value(resource, "download_link", "downloadLink",
                                                         "embed_url", "embedUrl", "video_url", "videoUrl")
-                                pdf_raw = _appx_value(resource, "pdf_link", "pdfLink",
+                                pdf_raw = _appx_value(resource, "pdf_link", "pdfLink", "pdf_link2", "pdfLink2",
                                                       "file_url", "fileUrl", "document_url")
                                 signature = str(_appx_value(resource, "id", "class_id", "classId") or name) + "|" + str(video_raw) + "|" + str(pdf_raw)
                                 content_by_signature.setdefault(signature, resource)
