@@ -84,6 +84,39 @@ class YodhaSafeMediaTests(unittest.TestCase):
         self.assertFalse(any("old.m3u8" in item["url"] for item in items))
         self.assertEqual(http.detail_calls, 1)
         self.assertTrue(any("HTTP 429" in warning for warning in result["warnings"]))
+        pdf_item = next(item for item in items if item["url"].endswith("/document/22?sig=ok"))
+        self.assertEqual(pdf_item["source_provider"], "yodha")
+        self.assertEqual(pdf_item["source_item_id"], "pdf-22")
+
+    def test_refresh_yodha_pdf_and_video_urls_from_authenticated_sources(self):
+        class RefreshSession:
+            headers = {}
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/folder_contentsv3"):
+                    return FakeResponse({"data": [{
+                        "id": "pdf-22", "material_type": "PDF",
+                        "pdfUrl": "https://static-db-v2.appx.co.in/document/fresh?Expires=1999999999"
+                    }]})
+                if url.endswith("/get/fetchVideoDetailsById"):
+                    return FakeResponse({"data": {
+                        "pdfUrl": "https://static-db-v2.appx.co.in/notes/fresh.pdf?Expires=1999999999",
+                        "download_link": "https://transcoded-videos-v2.classx.co.in/video/fresh.m3u8"
+                    }})
+                raise AssertionError(url)
+
+        row = adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=RefreshSession(),
+            user_id="user-1", token="test-token",
+            extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
+        )
+        with patch.object(adapters, "_get", lambda _sid: row):
+            pdf = adapters.refresh_yodha_media("session", "batch-1", "pdf-22", "-1", 0, "PDF", "pdf")
+            video_pdf = adapters.refresh_yodha_media("session", "batch-1", "video-1", "-1", 0, "VIDEO", "pdf")
+            video = adapters.refresh_yodha_media("session", "batch-1", "video-1", "-1", 0, "VIDEO", "video")
+        self.assertIn("fresh?Expires=", pdf["url"])
+        self.assertIn("fresh.pdf", video_pdf["url"])
+        self.assertIn("fresh.m3u8", video["url"])
 
 
 if __name__ == "__main__":
