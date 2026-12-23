@@ -1177,7 +1177,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
             try:
                 payload = None
                 folder_error = None
-                for folder_attempt in range(3):
+                for folder_attempt in range(4):
                     try:
                         response = row.http.get(
                             base + "/get/folder_contentsv3",
@@ -1185,22 +1185,31 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                     "windowsapp": "true", "start": str(start)},
                             timeout=(10, 60),
                         )
+                        status = int(getattr(response, "status_code", 200) or 200)
+                        if status == 429:
+                            # Never amplify provider throttling with automatic retries.
+                            payload = _json(response, "Yodha folder contents")
+                        if status in (500, 502, 503, 504) and folder_attempt < 3:
+                            folder_error = ValueError(
+                                "Yodha folder contents failed (HTTP {})".format(status)
+                            )
+                            time.sleep(min(8, 2 ** folder_attempt))
+                            continue
                         payload = _json(response, "Yodha folder contents")
                         folder_error = None
                         break
-                    except requests.exceptions.Timeout as exc:
+                    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
                         folder_error = exc
-                        if folder_attempt < 2:
-                            time.sleep(2 ** folder_attempt)
+                        if folder_attempt < 3:
+                            time.sleep(min(8, 2 ** folder_attempt))
                     except Exception as exc:
                         folder_error = exc
                         break
                 if folder_error is not None:
                     raise folder_error
             except Exception as exc:
-                if start == 0:
-                    warnings.append("Folder {} could not be read after retries: {}".format(
-                        parent_id[:60], str(exc)[:120]))
+                warnings.append("Folder {} page {} could not be read after retries: {}".format(
+                    parent_id[:60], start, str(exc)[:120]))
                 break
 
             rows = _find_array(payload)
@@ -1310,22 +1319,39 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         continue
                     try:
                         video_response = None
-                        for retry_attempt in range(detail_max_retries + 1):
+                        transient_attempt = 0
+                        rate_limit_attempt = 0
+                        while True:
                             elapsed = time.monotonic() - last_detail_request_at if last_detail_request_at else detail_min_interval
                             if last_detail_request_at and elapsed < detail_min_interval:
                                 time.sleep(detail_min_interval - elapsed)
                             detail_lookup_count += 1
-                            video_response = row.http.get(
-                                base + "/get/fetchVideoDetailsById",
-                                params={"course_id": batch_id, "video_id": node_id,
-                                        "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
-                                timeout=20,
-                            )
+                            try:
+                                video_response = row.http.get(
+                                    base + "/get/fetchVideoDetailsById",
+                                    params={"course_id": batch_id, "video_id": node_id,
+                                            "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
+                                    timeout=(10, 60),
+                                )
+                            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+                                last_detail_request_at = time.monotonic()
+                                if transient_attempt < 2 and detail_lookup_count < max_detail_lookups:
+                                    time.sleep(min(8, 2 ** transient_attempt))
+                                    transient_attempt += 1
+                                    continue
+                                raise
                             last_detail_request_at = time.monotonic()
-                            if video_response.status_code != 429:
-                                break
-                            if retry_attempt < detail_max_retries:
-                                time.sleep(_yodha_retry_after(video_response, retry_attempt))
+                            status = int(getattr(video_response, "status_code", 200) or 200)
+                            if status in (500, 502, 503, 504):
+                                if transient_attempt < 2 and detail_lookup_count < max_detail_lookups:
+                                    time.sleep(min(8, 2 ** transient_attempt))
+                                    transient_attempt += 1
+                                    continue
+                            if status == 429 and rate_limit_attempt < detail_max_retries:
+                                time.sleep(_yodha_retry_after(video_response, rate_limit_attempt))
+                                rate_limit_attempt += 1
+                                continue
+                            break
                         if video_response is not None and video_response.status_code == 429:
                             detail_rate_limited = True
                             warnings.append(
