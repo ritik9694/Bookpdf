@@ -598,7 +598,7 @@ class YodhaDetailRefreshTests(unittest.TestCase):
                 if url.endswith("/get/fetchVideoDetailsById"):
                     self.detail_calls += 1
                     self.detail_headers = kwargs.get("headers") or {}
-                    if self.detail_calls <= 2:
+                    if self.detail_calls == 1:
                         return FakeResponse(429, {"message": "rate limited"})
                     return FakeResponse(200, {"data": {
                         "Title": "Permutation Part 01",
@@ -614,11 +614,12 @@ class YodhaDetailRefreshTests(unittest.TestCase):
         )
         with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
             result = studio_provider_adapters._yodha_folder_extract(row, "batch-1", "Test batch")
-        self.assertEqual(fake.detail_calls, 1)
+        self.assertEqual(fake.detail_calls, 2)
         self.assertEqual(fake.detail_headers.get("source"), "website")
         self.assertEqual(fake.detail_headers.get("User-ID"), "user-1")
-        self.assertEqual(result["items"], [])
-        self.assertTrue(any("remained rate-limited" in warning for warning in result["warnings"]))
+        self.assertTrue(any(item["url"].endswith("/videos/refreshed/master.m3u8")
+                            for item in result["items"]))
+        self.assertFalse(any("remained rate-limited" in warning for warning in result["warnings"]))
 
     def test_yodha_refreshes_more_than_eight_stale_video_rows(self):
         class FakeResponse:
@@ -823,9 +824,10 @@ class YodhaDetailRefreshTests(unittest.TestCase):
         )
         with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
             result = studio_provider_adapters._yodha_folder_extract(row, "batch-1", "Test batch")
-        self.assertEqual(fake.detail_calls, 1)
+        self.assertEqual(fake.detail_calls, 2)
         self.assertEqual(result["items"], [])
-        self.assertTrue(any("stale CDN URLs were excluded" in warning for warning in result["warnings"]))
+        self.assertTrue(any("stale CDN URLs were excluded" in warning and "after 1 retries" in warning
+                            for warning in result["warnings"]))
 
     def test_periodic_pathshala_media_aliases_linked_fields_and_504_retry(self):
         row = studio_provider_adapters.ProviderSession(

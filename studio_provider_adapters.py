@@ -1177,10 +1177,10 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
         detail_min_interval = max(3.0, min(float(os.environ.get("YODHA_DETAIL_MIN_INTERVAL", "3.0")), 15.0))
     except (TypeError, ValueError):
         detail_min_interval = 3.0
-    # A 429 means the provider is actively throttling this session. Do not
-    # sleep/retry it automatically; stop detail lookups and retain safe links.
+    # A 429 means the provider is actively throttling this session. Allow one
+    # bounded Retry-After cooldown, then stop detail lookups if it persists.
     try:
-        detail_max_retries = max(0, min(int(os.environ.get("YODHA_DETAIL_429_RETRIES", "0")), 3))
+        detail_max_retries = max(0, min(int(os.environ.get("YODHA_DETAIL_429_RETRIES", "1")), 3))
     except (TypeError, ValueError):
         detail_max_retries = 0
     last_detail_request_at = 0.0
