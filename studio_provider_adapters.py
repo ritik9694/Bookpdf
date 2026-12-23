@@ -1092,21 +1092,23 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
     detail_rate_limited = False
     detail_lookup_count = 0
     # Detail lookups are needed only when a folder URL is stale or absent.
-    # Keep a generous per-extraction ceiling, but pace requests and honour 429.
+    # Bound detail refresh work so a large batch cannot spend many minutes
+    # repeatedly requesting stale media. Direct folder URLs and the legacy
+    # subject/topic fallback are still collected independently.
     try:
-        max_detail_lookups = max(1, min(int(os.environ.get("YODHA_DETAIL_MAX_LOOKUPS", "500")), 2000))
+        max_detail_lookups = max(1, min(int(os.environ.get("YODHA_DETAIL_MAX_LOOKUPS", "32")), 2000))
     except (TypeError, ValueError):
-        max_detail_lookups = 500
+        max_detail_lookups = 32
     try:
-        # Yodha aggressively rate-limits detail calls. Default to a conservative
-        # five-second gap; operators may increase it but cannot lower it below 3s.
-        detail_min_interval = max(3.0, min(float(os.environ.get("YODHA_DETAIL_MIN_INTERVAL", "5.0")), 15.0))
+        detail_min_interval = max(3.0, min(float(os.environ.get("YODHA_DETAIL_MIN_INTERVAL", "3.0")), 15.0))
     except (TypeError, ValueError):
-        detail_min_interval = 5.0
+        detail_min_interval = 3.0
+    # A 429 means the provider is actively throttling this session. Do not
+    # sleep/retry it automatically; stop detail lookups and retain safe links.
     try:
-        detail_max_retries = max(0, min(int(os.environ.get("YODHA_DETAIL_429_RETRIES", "2")), 3))
+        detail_max_retries = max(0, min(int(os.environ.get("YODHA_DETAIL_429_RETRIES", "0")), 3))
     except (TypeError, ValueError):
-        detail_max_retries = 2
+        detail_max_retries = 0
     last_detail_request_at = 0.0
     # Root is -1 in the current AppX folder_contentsv3 contract. Paginate each
     # folder by offset and recurse only through rows explicitly marked FOLDER.
@@ -1175,21 +1177,38 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     # recording URLs. Ask the authorized detail endpoint for
                     # refreshed playback metadata; never synthesize DRM URLs.
                     direct_raw = []
-                    direct_fields = ("download_link", "downloadLink", "file_link", "fileLink", "video_url", "videoUrl", "video_link", "videoLink", "embed_url", "embedUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "download_url", "downloadUrl", "lesson_url", "encrypted_url", "encryptedUrl", "url", "link")
+                    pdf_fields = ("pdf_link", "pdfLink", "pdf_url", "pdfUrl",
+                                  "document_url", "documentUrl", "document_link",
+                                  "documentLink", "pdf")
+                    direct_fields = ("download_link", "downloadLink", "file_link", "fileLink",
+                                     "video_url", "videoUrl", "video_link", "videoLink",
+                                     "embed_url", "embedUrl", "file_url", "fileUrl",
+                                     "download_url", "downloadUrl", "lesson_url",
+                                     "encrypted_url", "encryptedUrl", "url", "link")
                     for field in direct_fields:
                         raw = _appx_value(node, field)
                         if raw:
-                            direct_raw.append(raw)
-                    node_links = _appx_value(node, "download_links", "downloadLinks")
+                            direct_raw.append((raw, "video"))
+                    for field in pdf_fields:
+                        raw = _appx_value(node, field)
+                        if raw:
+                            direct_raw.append((raw, "pdf"))
+                    node_links = _appx_value(node, "download_links", "downloadLinks",
+                                             "encrypted_links", "encryptedLinks")
                     if isinstance(node_links, list):
                         for entry in node_links:
                             if isinstance(entry, dict):
-                                for field in ("path", "backup_url", "backup_url2", "download_link", "downloadLink", "file_link", "video_url", "videoUrl", "pdf_link", "pdfLink", "file_url", "fileUrl", "url", "link"):
+                                for field in ("path", "backup_url", "backup_url2",
+                                              "download_link", "downloadLink", "file_link",
+                                              "fileLink", "video_url", "videoUrl", "pdf_link",
+                                              "pdfLink", "pdf_url", "pdfUrl", "file_url",
+                                              "fileUrl", "document_url", "documentUrl", "url", "link"):
                                     raw = _appx_value(entry, field)
                                     if raw:
-                                        direct_raw.append(raw)
+                                        media_kind = "pdf" if ("pdf" in field.lower() or "document" in field.lower()) else "video"
+                                        direct_raw.append((raw, media_kind))
 
-                    direct_urls = [_decrypt_appx(raw) for raw in direct_raw]
+                    direct_urls = [_decrypt_appx(raw) for raw, _kind in direct_raw]
                     stale_yodha_hosts = {
                         "appx-transcoded-videos-mcdn.akamai.net.in",
                         "appx-recordings-mcdn.akamai.net.in",
@@ -1200,15 +1219,23 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     stale_yodha_host = any(
                         (urlparse(url).hostname in stale_yodha_hosts) or
                         _edge_cache_url_expired(url)
-                        for url in direct_urls if url
+                        for url, (_raw, media_kind) in zip(direct_urls, direct_raw)
+                        if url and media_kind == "video"
                     )
-                    before_node_links = len(items)
-                    if not stale_yodha_host:
-                        for raw in direct_raw:
-                            add_media(name, raw, "video", subject=parent_name,
+                    # Keep PDF/document links even when the paired video URL is
+                    # stale; one bad media rendition must not discard valid notes.
+                    for raw, media_kind in direct_raw:
+                        if media_kind == "pdf":
+                            add_media(name, raw, "pdf", subject=parent_name,
                                       topic=name, faculty=faculty, sequence=sequence)
-                        # Healthy folder-row URLs remain the preferred fast path.
-                        if len(items) > before_node_links:
+                    before_video_links = len(items)
+                    if not stale_yodha_host:
+                        for raw, media_kind in direct_raw:
+                            if media_kind != "pdf":
+                                add_media(name, raw, media_kind, subject=parent_name,
+                                          topic=name, faculty=faculty, sequence=sequence)
+                        # Healthy folder-row video URLs remain the preferred fast path.
+                        if len(items) > before_video_links:
                             continue
 
                     # A stale CDN URL or expired ClassX edge token warrants one targeted detail lookup.
@@ -1264,18 +1291,27 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         for field in direct_fields:
                             raw = _appx_value(detail, field)
                             if raw:
-                                detail_raw.append(raw)
-                        links = _appx_value(detail, "download_links", "downloadLinks")
+                                detail_raw.append((raw, "video"))
+                        for field in pdf_fields:
+                            raw = _appx_value(detail, field)
+                            if raw:
+                                detail_raw.append((raw, "pdf"))
+                        links = _appx_value(detail, "download_links", "downloadLinks",
+                                            "encrypted_links", "encryptedLinks")
                         if isinstance(links, list):
                             for entry in links:
                                 if isinstance(entry, dict):
-                                    for field in ("path", "backup_url", "backup_url2", "url"):
+                                    for field in ("path", "backup_url", "backup_url2", "url",
+                                                  "download_link", "downloadLink", "file_link",
+                                                  "fileLink", "pdf_link", "pdfLink", "pdf_url",
+                                                  "pdfUrl", "document_url", "documentUrl"):
                                         raw = _appx_value(entry, field)
                                         if raw:
-                                            detail_raw.append(raw)
+                                            media_kind = "pdf" if ("pdf" in field.lower() or "document" in field.lower()) else "video"
+                                            detail_raw.append((raw, media_kind))
 
                         fresh_detail_count = 0
-                        for raw in detail_raw:
+                        for raw, media_kind in detail_raw:
                             decoded = _decrypt_appx(raw)
                             if not decoded:
                                 continue
@@ -1284,11 +1320,12 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                             # host-only filtering discarded those valid refreshed URLs.
                             if stale_yodha_host and decoded in direct_urls:
                                 continue
-                            if urlparse(decoded).hostname == "static-db.appx.co.in":
-                                # Do not re-emit a different URL on the same dead host.
+                            if media_kind == "video" and urlparse(decoded).hostname == "static-db.appx.co.in":
+                                # Do not re-emit a different video URL on the known-dead legacy host.
+                                # PDF resources on that host are not discarded by this video-only rule.
                                 continue
                             before_detail = len(items)
-                            add_media(detail_name, raw, "video", subject=parent_name,
+                            add_media(detail_name, raw, media_kind, subject=parent_name,
                                       topic=name, faculty=faculty, sequence=sequence)
                             fresh_detail_count += max(0, len(items) - before_detail)
 
@@ -1301,13 +1338,29 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     continue
 
                 if kind in ("PDF", "DOCUMENT", "FILE", "IMAGE"):
-                    raw_fields = ("download_link", "file_link", "pdf_link", "file_url", "url")
+                    raw_fields = ("pdf_link", "pdfLink", "pdf_url", "pdfUrl",
+                                  "download_link", "downloadLink", "download_url",
+                                  "downloadUrl", "file_link", "fileLink", "file_url",
+                                  "fileUrl", "document_url", "documentUrl", "path", "url", "link")
                     for field in raw_fields:
                         raw = _appx_value(node, field)
                         if raw:
-                            add_media(name, raw, "pdf" if kind != "IMAGE" else "image",
+                            add_media(name, raw, "image" if kind == "IMAGE" else "pdf",
                                       subject=parent_name, faculty=faculty, sequence=video_count)
-                            break
+                    links = _appx_value(node, "download_links", "downloadLinks",
+                                        "encrypted_links", "encryptedLinks")
+                    if isinstance(links, list):
+                        for entry in links:
+                            if isinstance(entry, dict):
+                                for field in ("path", "backup_url", "backup_url2",
+                                              "download_link", "downloadLink", "file_link",
+                                              "fileLink", "pdf_link", "pdfLink", "pdf_url",
+                                              "pdfUrl", "file_url", "fileUrl", "url", "link"):
+                                    raw = _appx_value(entry, field)
+                                    if raw:
+                                        add_media(name, raw, "pdf" if kind != "IMAGE" else "image",
+                                                  subject=parent_name, faculty=faculty,
+                                                  sequence=video_count)
 
             if len(rows) < page_size:
                 break
