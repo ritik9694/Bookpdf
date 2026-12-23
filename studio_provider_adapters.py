@@ -1059,6 +1059,14 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
             return
         parsed = urlparse(link)
         path = parsed.path
+        source_meta = {
+            "source_provider": "yodha",
+            "source_batch_id": str(batch_id),
+            "source_item_id": str(node_id or ""),
+            "source_parent_id": str(parent_id or ""),
+            "source_page_start": int(start or 0),
+            "source_kind": str(source_kind or "").upper(),
+        }
         quality_match = re.search(r"/(240p|360p|480p|720p|1080p)/", path, re.I)
         if kind == "video" and quality_match and path.lower().endswith(".m3u8"):
             quality = quality_match.group(1).lower()
@@ -1079,7 +1087,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                 return
             seen_urls.add(link)
             _item(items, name, link, kind, subject=subject, topic=topic,
-                  faculty=faculty, sequence=sequence)
+                  faculty=faculty, sequence=sequence, **source_meta)
             if items:
                 seen_media[media_key] = (candidate[0], len(items) - 1)
             return
@@ -1087,10 +1095,11 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
             return
         seen_urls.add(link)
         _item(items, name, link, kind, subject=subject, topic=topic,
-              faculty=faculty, sequence=sequence)
+              faculty=faculty, sequence=sequence, **source_meta)
 
     detail_rate_limited = False
     detail_lookup_count = 0
+    detail_lookup_deferred_count = 0
     # Detail lookups are needed only when a folder URL is stale or absent.
     # Bound detail refresh work so a large batch cannot spend many minutes
     # repeatedly requesting stale media. Direct folder URLs and the legacy
@@ -1157,6 +1166,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                 node_id = str(_appx_value(node, "id", "folder_id", "folderId", "video_id", "videoId"))
                 name = str(_appx_value(node, "Title", "title", "name", "topic_name") or "Untitled resource")
                 kind = str(_appx_value(node, "material_type", "materialType", "type")).upper()
+                source_kind = kind
                 faculty_value = _appx_value(node, "faculty_name", "facultyName", "teacher_name",
                                             "teacherName", "instructor_name", "instructorName",
                                             "faculty", "teacher", "instructor")
@@ -1245,12 +1255,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         # Known-stale CDN URLs are intentionally excluded if refresh fails.
                         continue
                     if detail_lookup_count >= max_detail_lookups:
-                        if not any("detail lookup limit" in warning.lower() for warning in warnings):
-                            warnings.append(
-                                "Yodha detail lookup safety ceiling reached ({}); remaining folder rows were scanned for direct URLs.".format(
-                                    max_detail_lookups
-                                )
-                            )
+                        detail_lookup_deferred_count += 1
                         # Do not put an already-known 404 CDN URL back into the manifest.
                         continue
                     try:
@@ -1367,6 +1372,12 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
             if len(items) >= MAX_ITEMS:
                 break
 
+    if detail_lookup_deferred_count:
+        warnings.append(
+            "Yodha detail lookup safety ceiling reached ({}); {} additional stale/missing video row(s) were not refreshed. Direct URLs were still scanned; reconnect and retry later if these lessons are missing.".format(
+                max_detail_lookups, detail_lookup_deferred_count
+            )
+        )
     if not items:
         warnings.append(
             "Yodha folder API returned no playable media. "
@@ -1374,6 +1385,88 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
             "Check whether this batch has folder-based content access.".format(folder_count, video_count)
         )
     return {"batch": {"id": batch_id, "name": title}, "items": items, "warnings": warnings}
+
+
+def refresh_yodha_media(session_id: str, batch_id: str, source_item_id: str,
+                        source_parent_id: str, source_page_start: int,
+                        source_kind: str, media_type: str) -> Dict[str, str]:
+    """Refresh one Yodha resource URL from its authenticated source row."""
+    row = _get(session_id)
+    if row.slug != "yodha" or row.kind != "appx_universal":
+        raise ValueError("Media refresh is available only for an active Yodha session.")
+    if media_type not in ("pdf", "video") or not source_item_id or not batch_id:
+        raise ValueError("A valid Yodha source item is required.")
+
+    base = row.extra["base"]
+    row.http.headers.update({"Source": "windows", "Device-Type": ""})
+    fields = (
+        "pdf_link", "pdfLink", "pdf_url", "pdfUrl", "document_url", "documentUrl",
+        "document_link", "documentLink", "download_link", "downloadLink",
+        "download_url", "downloadUrl", "file_link", "fileLink", "file_url",
+        "fileUrl", "video_url", "videoUrl", "video_link", "videoLink",
+        "embed_url", "embedUrl", "lesson_url", "encrypted_url", "encryptedUrl",
+        "url", "link", "path", "backup_url", "backup_url2",
+    )
+
+    folder_row = str(source_kind or "").upper() != "VIDEO"
+    if not folder_row:
+        response = row.http.get(
+            base + "/get/fetchVideoDetailsById",
+            params={"course_id": batch_id, "video_id": source_item_id,
+                    "folder_wise_course": "1", "lc_app_api_url": "", "ytflag": "0"},
+            timeout=(8, 25),
+        )
+        if getattr(response, "status_code", 0) == 429:
+            raise ValueError("Yodha is rate-limiting detail refresh (HTTP 429). Wait and try again.")
+        payload = _json(response, "Yodha media refresh")
+        detail = payload.get("data") or payload.get("result") or {}
+        if isinstance(detail, list):
+            detail = detail[0] if detail else {}
+        nodes = [detail] if isinstance(detail, dict) else []
+    else:
+        response = row.http.get(
+            base + "/get/folder_contentsv3",
+            params={"course_id": batch_id, "parent_id": source_parent_id or "-1",
+                    "windowsapp": "true", "start": str(max(0, int(source_page_start or 0)))},
+            timeout=(8, 30),
+        )
+        payload = _json(response, "Yodha folder media refresh")
+        nodes = [x for x in _find_array(payload) if isinstance(x, dict) and
+                 str(_appx_value(x, "id", "folder_id", "folderId", "video_id", "videoId")) == str(source_item_id)]
+        if not nodes:
+            raise ValueError("Yodha source row was not found in the current folder. Re-extract the batch.")
+
+    for node in nodes:
+        candidates = []
+        for field in fields:
+            raw = _appx_value(node, field)
+            if raw not in (None, ""):
+                candidates.append((field, raw))
+        nested = _appx_value(node, "download_links", "downloadLinks",
+                             "encrypted_links", "encryptedLinks")
+        if isinstance(nested, list):
+            for entry in nested:
+                if isinstance(entry, dict):
+                    for field in fields:
+                        raw = _appx_value(entry, field)
+                        if raw not in (None, ""):
+                            candidates.append((field, raw))
+        for field, raw in candidates:
+            url = _decrypt_appx(raw)
+            if not url:
+                continue
+            path = urlparse(url).path.lower()
+            looks_pdf = ("pdf" in field.lower() or "document" in field.lower() or
+                         path.endswith(".pdf") or
+                         folder_row and str(source_kind).upper() in ("PDF", "DOCUMENT", "FILE"))
+            looks_video = path.endswith((".m3u8", ".mp4", ".m4v", ".mov", ".webm", ".mpd"))
+            if media_type == "pdf" and looks_pdf:
+                return {"url": url}
+            if media_type == "video" and looks_video and not looks_pdf:
+                return {"url": url}
+    raise ValueError("Yodha did not return a fresh {} URL for this resource.".format(media_type))
+
+
 
 
 def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
