@@ -119,5 +119,45 @@ class YodhaSafeMediaTests(unittest.TestCase):
         self.assertIn("fresh.m3u8", video["url"])
 
 
+    def test_detail_ceiling_warning_is_reported_once_with_deferred_count(self):
+        class CeilingSession:
+            def __init__(self):
+                self.headers = {}
+                self.detail_calls = 0
+                self.nodes = [
+                    {"id": "video-{}".format(i), "material_type": "VIDEO",
+                     "Title": "Lecture {}".format(i),
+                     "download_link": "https://static-db.appx.co.in/old/{}.m3u8".format(i)}
+                    for i in range(34)
+                ]
+
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
+                if url.endswith("/get/coursenew_by_idv2"):
+                    return FakeResponse({"data": [{"course_name": "Yodha demo batch"}]})
+                if url.endswith("/get/folder_contentsv3"):
+                    start = int(params.get("start", 0))
+                    return FakeResponse({"data": self.nodes[start:start + 20]})
+                if url.endswith("/get/fetchVideoDetailsById"):
+                    self.detail_calls += 1
+                    ident = params.get("video_id")
+                    return FakeResponse({"data": {
+                        "download_link": "https://transcoded-videos-v2.classx.co.in/videos/720p/{}.m3u8".format(ident)
+                    }})
+                raise AssertionError(url)
+
+        http = CeilingSession()
+        row = adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=http,
+            extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
+        )
+        with patch.object(adapters.time, "sleep", lambda _seconds: None):
+            result = adapters._yodha_folder_extract(row, "batch-1", "Demo")
+        ceiling_warnings = [w for w in result["warnings"] if "safety ceiling" in w.lower()]
+        self.assertEqual(http.detail_calls, 32)
+        self.assertEqual(len(ceiling_warnings), 1)
+        self.assertIn("2 additional stale/missing video row(s)", ceiling_warnings[0])
+
+
 if __name__ == "__main__":
     unittest.main()
