@@ -73,9 +73,8 @@ class YodhaSafeMediaTests(unittest.TestCase):
             result = adapters._yodha_folder_extract(row, "batch-1", "Demo")
 
         items = result["items"]
-        by_name = {item["name"]: item for item in items}
-        self.assertIn("Lecture with notes", by_name)
-        self.assertEqual(by_name["Lecture with notes"]["type"], "video")
+        self.assertTrue(any(item["name"] == "Lecture with notes" and item["type"] == "video"
+                            for item in items))
         self.assertTrue(any(item["type"] == "pdf" and "notes?id=21" in item["url"]
                             for item in items))
         self.assertTrue(any(item["type"] == "pdf" and "/document/22" in item["url"]
