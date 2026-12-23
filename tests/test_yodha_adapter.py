@@ -110,8 +110,9 @@ class YodhaSafeMediaTests(unittest.TestCase):
         self.assertEqual(keyed_item["url"], "https://cdn.example.in/keyed/720p/lesson.m3u8")
         self.assertEqual(keyed_item["key"], "0123456789abcdef")
         self.assertFalse(any("old.m3u8" in item["url"] for item in items))
-        self.assertEqual(http.detail_calls, 1)
-        self.assertTrue(any("HTTP 429" in warning for warning in result["warnings"]))
+        self.assertEqual(http.detail_calls, 2)
+        self.assertTrue(any("HTTP 429" in warning and "after 1 retries" in warning
+                            for warning in result["warnings"]))
         pdf_item = next(item for item in items if item["url"].endswith("/document/22?sig=ok"))
         self.assertEqual(pdf_item["source_provider"], "yodha")
         self.assertEqual(pdf_item["source_item_id"], "pdf-22")
