@@ -1260,7 +1260,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                         media_kind = "pdf" if ("pdf" in field.lower() or "document" in field.lower()) else "video"
                                         direct_raw.append((raw, media_kind, entry_key))
 
-                    direct_urls =                    direct_urls = [_decrypt_appx(raw) for raw, _kind, _key in direct_raw]
+                    direct_urls = [_decrypt_appx(raw) for raw, _kind, _key in direct_raw]
                     stale_yodha_hosts = {
                         "appx-transcoded-videos-mcdn.akamai.net.in",
                         "appx-recordings-mcdn.akamai.net.in",
