@@ -190,6 +190,42 @@ def _decrypt_appx(value: Any) -> str:
     return ""
 
 
+def _decrypt_appx_plaintext(value: Any) -> str:
+    """Decrypt an AppX AES-CBC field to text, including non-URL key payloads."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    # The reference AppX V2 handler decrypts the first colon-delimited part
+    # with the provider's fixed IV; keep this helper separate from URL parsing.
+    encoded = raw.split(":", 1)[0].strip().replace(" ", "+")
+    encoded += "=" * (-len(encoded) % 4)
+    try:
+        ciphertext = base64.b64decode(encoded.encode("ascii"), altchars=b"-_", validate=False)
+        if not ciphertext or len(ciphertext) % AES.block_size:
+            return ""
+        plaintext = unpad(
+            AES.new(APPX_KEY, AES.MODE_CBC, APPX_IV).decrypt(ciphertext),
+            AES.block_size,
+        )
+        return plaintext.decode("utf-8").strip()
+    except Exception:
+        return ""
+
+
+def _decrypt_appx_media_key(value: Any) -> str:
+    """Decode the encrypted AppX link key used alongside encrypted_links.path."""
+    plaintext = _decrypt_appx_plaintext(value)
+    if not plaintext:
+        return ""
+    encoded = plaintext.strip().replace(" ", "+")
+    encoded += "=" * (-len(encoded) % 4)
+    try:
+        decoded = base64.b64decode(encoded.encode("ascii"), altchars=b"-_", validate=False)
+        return decoded.decode("utf-8").strip()
+    except Exception:
+        return ""
+
+
 def _appx_value(item: Dict[str, Any], *names: str) -> Any:
     """Read AppX payload fields case-insensitively across host variants."""
     indexed = {str(key).lower(): value for key, value in item.items()}
@@ -1053,7 +1089,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
         warnings.append("Course detail unavailable: " + str(exc)[:120])
 
     def add_media(name: str, raw: Any, kind: str, subject: str = "", topic: str = "",
-                   faculty: str = "", sequence: int = 0) -> None:
+                   faculty: str = "", sequence: int = 0, encryption_key: str = "") -> None:
         link = _decrypt_appx(raw)
         if not link:
             return
@@ -1067,6 +1103,8 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
             "source_page_start": int(start or 0),
             "source_kind": str(source_kind or "").upper(),
         }
+        if encryption_key:
+            source_meta["key"] = encryption_key
         quality_match = re.search(r"/(240p|360p|480p|720p|1080p)/", path, re.I)
         if kind == "video" and quality_match and path.lower().endswith(".m3u8"):
             quality = quality_match.group(1).lower()
@@ -1081,6 +1119,8 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                 current_query_penalty = 1 if "?" in current_url else 0
                 if (candidate[0], candidate[1]) > (existing[0], 1 - current_query_penalty):
                     items[index]["url"] = link
+                    if encryption_key:
+                        items[index]["key"] = encryption_key
                     seen_media[media_key] = (candidate[0], index)
                 return
             if link in seen_urls:
@@ -1187,9 +1227,9 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     # recording URLs. Ask the authorized detail endpoint for
                     # refreshed playback metadata; never synthesize DRM URLs.
                     direct_raw = []
-                    pdf_fields = ("pdf_link", "pdfLink", "pdf_url", "pdfUrl",
-                                  "document_url", "documentUrl", "document_link",
-                                  "documentLink", "pdf")
+                    pdf_fields = ("pdf_link", "pdfLink", "pdf_link2", "pdfLink2",
+                                  "pdf_url", "pdfUrl", "document_url", "documentUrl",
+                                  "document_link", "documentLink", "pdf")
                     direct_fields = ("download_link", "downloadLink", "file_link", "fileLink",
                                      "video_url", "videoUrl", "video_link", "videoLink",
                                      "embed_url", "embedUrl", "file_url", "fileUrl",
@@ -1198,27 +1238,29 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     for field in direct_fields:
                         raw = _appx_value(node, field)
                         if raw:
-                            direct_raw.append((raw, "video"))
+                            direct_raw.append((raw, "video", ""))
                     for field in pdf_fields:
                         raw = _appx_value(node, field)
                         if raw:
-                            direct_raw.append((raw, "pdf"))
+                            direct_raw.append((raw, "pdf", ""))
                     node_links = _appx_value(node, "download_links", "downloadLinks",
                                              "encrypted_links", "encryptedLinks")
                     if isinstance(node_links, list):
                         for entry in node_links:
                             if isinstance(entry, dict):
+                                entry_key = _decrypt_appx_media_key(_appx_value(entry, "key"))
                                 for field in ("path", "backup_url", "backup_url2",
                                               "download_link", "downloadLink", "file_link",
                                               "fileLink", "video_url", "videoUrl", "pdf_link",
-                                              "pdfLink", "pdf_url", "pdfUrl", "file_url",
-                                              "fileUrl", "document_url", "documentUrl", "url", "link"):
+                                              "pdfLink", "pdf_link2", "pdfLink2", "pdf_url",
+                                              "pdfUrl", "file_url", "fileUrl", "document_url",
+                                              "documentUrl", "url", "link"):
                                     raw = _appx_value(entry, field)
                                     if raw:
                                         media_kind = "pdf" if ("pdf" in field.lower() or "document" in field.lower()) else "video"
-                                        direct_raw.append((raw, media_kind))
+                                        direct_raw.append((raw, media_kind, entry_key))
 
-                    direct_urls = [_decrypt_appx(raw) for raw, _kind in direct_raw]
+                    direct_urls =                    direct_urls = [_decrypt_appx(raw) for raw, _kind, _key in direct_raw]
                     stale_yodha_hosts = {
                         "appx-transcoded-videos-mcdn.akamai.net.in",
                         "appx-recordings-mcdn.akamai.net.in",
@@ -1229,26 +1271,28 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     stale_yodha_host = any(
                         (urlparse(url).hostname in stale_yodha_hosts) or
                         _edge_cache_url_expired(url)
-                        for url, (_raw, media_kind) in zip(direct_urls, direct_raw)
+                        for url, (_raw, media_kind, _key) in zip(direct_urls, direct_raw)
                         if url and media_kind == "video"
                     )
                     # Keep PDF/document links even when the paired video URL is
                     # stale; one bad media rendition must not discard valid notes.
-                    for raw, media_kind in direct_raw:
+                    for raw, media_kind, encryption_key in direct_raw:
                         if media_kind == "pdf":
                             add_media(name, raw, "pdf", subject=parent_name,
-                                      topic=name, faculty=faculty, sequence=sequence)
+                                      topic=name, faculty=faculty, sequence=sequence,
+                                      encryption_key=encryption_key)
                     before_video_links = len(items)
                     if not stale_yodha_host:
-                        for raw, media_kind in direct_raw:
+                        for raw, media_kind, encryption_key in direct_raw:
                             if media_kind != "pdf":
                                 add_media(name, raw, media_kind, subject=parent_name,
-                                          topic=name, faculty=faculty, sequence=sequence)
+                                          topic=name, faculty=faculty, sequence=sequence,
+                                          encryption_key=encryption_key)
                         # Healthy folder-row video URLs remain the preferred fast path.
                         if len(items) > before_video_links:
                             continue
 
-                    # A stale CDN URL or expired ClassX edge token warrants one targeted detail lookup.
+                                        # A stale CDN URL or expired ClassX edge token warrants one targeted detail lookup.
                     # Do not stop arbitrarily after eight lessons: pace calls and
                     # honour Retry-After, while retaining a hard safety ceiling.
                     if detail_rate_limited:
@@ -1296,27 +1340,29 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         for field in direct_fields:
                             raw = _appx_value(detail, field)
                             if raw:
-                                detail_raw.append((raw, "video"))
+                                detail_raw.append((raw, "video", ""))
                         for field in pdf_fields:
                             raw = _appx_value(detail, field)
                             if raw:
-                                detail_raw.append((raw, "pdf"))
+                                detail_raw.append((raw, "pdf", ""))
                         links = _appx_value(detail, "download_links", "downloadLinks",
                                             "encrypted_links", "encryptedLinks")
                         if isinstance(links, list):
                             for entry in links:
                                 if isinstance(entry, dict):
+                                    entry_key = _decrypt_appx_media_key(_appx_value(entry, "key"))
                                     for field in ("path", "backup_url", "backup_url2", "url",
                                                   "download_link", "downloadLink", "file_link",
-                                                  "fileLink", "pdf_link", "pdfLink", "pdf_url",
-                                                  "pdfUrl", "document_url", "documentUrl"):
+                                                  "fileLink", "pdf_link", "pdfLink", "pdf_link2",
+                                                  "pdfLink2", "pdf_url", "pdfUrl", "document_url",
+                                                  "documentUrl"):
                                         raw = _appx_value(entry, field)
                                         if raw:
                                             media_kind = "pdf" if ("pdf" in field.lower() or "document" in field.lower()) else "video"
-                                            detail_raw.append((raw, media_kind))
+                                            detail_raw.append((raw, media_kind, entry_key))
 
-                        fresh_detail_count = 0
-                        for raw, media_kind in detail_raw:
+                                                fresh_detail_count = 0
+                        for raw, media_kind, encryption_key in detail_raw:
                             decoded = _decrypt_appx(raw)
                             if not decoded:
                                 continue
@@ -1331,10 +1377,11 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                 continue
                             before_detail = len(items)
                             add_media(detail_name, raw, media_kind, subject=parent_name,
-                                      topic=name, faculty=faculty, sequence=sequence)
+                                      topic=name, faculty=faculty, sequence=sequence,
+                                      encryption_key=encryption_key)
                             fresh_detail_count += max(0, len(items) - before_detail)
 
-                        if stale_yodha_host and fresh_detail_count == 0:
+                                                if stale_yodha_host and fresh_detail_count == 0:
                             warnings.append("Video {}: provider returned no fresh playback URL; stale CDN URL was excluded.".format(node_id[:50]))
                     except Exception as exc:
                         # A failed refresh must not reintroduce the known-stale CDN URL.
@@ -1343,10 +1390,11 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     continue
 
                 if kind in ("PDF", "DOCUMENT", "FILE", "IMAGE"):
-                    raw_fields = ("pdf_link", "pdfLink", "pdf_url", "pdfUrl",
-                                  "download_link", "downloadLink", "download_url",
-                                  "downloadUrl", "file_link", "fileLink", "file_url",
-                                  "fileUrl", "document_url", "documentUrl", "path", "url", "link")
+                    raw_fields = ("pdf_link", "pdfLink", "pdf_link2", "pdfLink2",
+                                  "pdf_url", "pdfUrl", "download_link", "downloadLink",
+                                  "download_url", "downloadUrl", "file_link", "fileLink",
+                                  "file_url", "fileUrl", "document_url", "documentUrl",
+                                  "path", "url", "link")
                     for field in raw_fields:
                         raw = _appx_value(node, field)
                         if raw:
@@ -1357,17 +1405,20 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                     if isinstance(links, list):
                         for entry in links:
                             if isinstance(entry, dict):
+                                entry_key = _decrypt_appx_media_key(_appx_value(entry, "key"))
                                 for field in ("path", "backup_url", "backup_url2",
                                               "download_link", "downloadLink", "file_link",
-                                              "fileLink", "pdf_link", "pdfLink", "pdf_url",
-                                              "pdfUrl", "file_url", "fileUrl", "url", "link"):
+                                              "fileLink", "pdf_link", "pdfLink", "pdf_link2",
+                                              "pdfLink2", "pdf_url", "pdfUrl", "file_url",
+                                              "fileUrl", "url", "link"):
                                     raw = _appx_value(entry, field)
                                     if raw:
                                         add_media(name, raw, "pdf" if kind != "IMAGE" else "image",
                                                   subject=parent_name, faculty=faculty,
-                                                  sequence=video_count)
+                                                  sequence=video_count,
+                                                  encryption_key=entry_key)
 
-            if len(rows) < page_size:
+                        if len(rows) < page_size:
                 break
             if len(items) >= MAX_ITEMS:
                 break
@@ -1400,7 +1451,8 @@ def refresh_yodha_media(session_id: str, batch_id: str, source_item_id: str,
     base = row.extra["base"]
     row.http.headers.update({"Source": "windows", "Device-Type": ""})
     fields = (
-        "pdf_link", "pdfLink", "pdf_url", "pdfUrl", "document_url", "documentUrl",
+        "pdf_link", "pdfLink", "pdf_link2", "pdfLink2", "pdf_url", "pdfUrl",
+        "document_url", "documentUrl",
         "document_link", "documentLink", "download_link", "downloadLink",
         "download_url", "downloadUrl", "file_link", "fileLink", "file_url",
         "fileUrl", "video_url", "videoUrl", "video_link", "videoLink",
