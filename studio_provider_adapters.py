@@ -1659,6 +1659,17 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
             str(x) for x in configured_concepts if str(x) or row.slug == "yodha"
         ))
 
+        # The legacy AppX subject/topic/content endpoints in the reference
+        # TXT-EXTRACTOR flow use source=website. The folder-tree extractor above
+        # deliberately switches the shared session to Source=windows; do not let
+        # that Windows profile leak into the legacy V3 fallback requests.
+        legacy_headers = {
+            "Client-Service": "Appx",
+            "source": "website",
+            "Auth-Key": "appxapi",
+            "Authorization": row.token,
+            "User-ID": row.user_id or "-2",
+        }
         subjects_by_id: Dict[str, Dict[str, Any]] = {}
         subject_errors = []
         subject_shapes = []
@@ -1686,7 +1697,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     params["folder_wise_course"] = folder_mode
                 try:
                     response = row.http.get(base + "/get/allsubjectfrmlivecourseclass",
-                                            params=params, timeout=25)
+                                            params=params, headers=legacy_headers, timeout=25)
                     payload = _json(response, "Subject list")
                     found_rows = _find_array(payload)
                     # Keep only structural metadata in diagnostics; never log tokens,
@@ -1745,7 +1756,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     topic_params["folder_wise_course"] = folder_mode
                 try:
                     payload = _json(row.http.get(base + "/get/alltopicfrmlivecourseclass",
-                                                 params=topic_params, timeout=25), "Topic list")
+                                                 params=topic_params, headers=legacy_headers, timeout=25), "Topic list")
                     for topic in _find_array(payload):
                         if not isinstance(topic, dict):
                             continue
@@ -1768,7 +1779,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     concept_payload = _json(row.http.get(
                         base + "/get/allconceptfrmlivecourseclass",
                         params={"courseid": batch_id, "subjectid": sid, "topicid": tid, "start": "-1"},
-                        timeout=25
+                        headers=legacy_headers, timeout=25
                     ), "Concept list")
                     for concept in _find_array(concept_payload):
                         if isinstance(concept, dict):
@@ -1803,7 +1814,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                         try:
                             payload = _json(row.http.get(
                                 base + "/get/livecourseclassbycoursesubtopconceptapiv3",
-                                params=mode_params, timeout=30
+                                params=mode_params, headers=legacy_headers, timeout=30
                             ), "Topic content")
                             for resource in _find_array(payload):
                                 if not isinstance(resource, dict):
