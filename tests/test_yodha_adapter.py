@@ -386,7 +386,7 @@ class YodhaSafeMediaTests(unittest.TestCase):
         http = LoginSession()
         with patch.object(adapters.cloudscraper, "create_scraper", return_value=http):
             result = adapters._appx_universal_login(
-                "yodha", "", "", "opaque-access-token", {}, ""
+                "yodha", "", "", "opaque-access-token", {"base_url": "https://yodhaappapi.classx.co.in"}, ""
             )
         row = adapters._get(result["session_id"])
         self.assertEqual(row.user_id, "")
