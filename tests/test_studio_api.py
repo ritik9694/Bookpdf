@@ -847,3 +847,22 @@ class YodhaDetailRefreshTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class YodhaLegacyHeaderTests(unittest.TestCase):
+    def test_raw_token_keeps_empty_user_id_on_legacy_subject_requests(self):
+        row = studio_provider_adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=object(),
+            user_id="", token="test-bearer-token",
+        )
+        headers = studio_provider_adapters._appx_legacy_headers(row)
+        self.assertEqual(headers["User-ID"], "")
+        self.assertEqual(headers["Authorization"], "test-bearer-token")
+        self.assertEqual(headers["source"], "website")
+
+    def test_other_appx_hosts_keep_synthetic_user_id_fallback(self):
+        row = studio_provider_adapters.ProviderSession(
+            slug="appx-universal", kind="appx_universal", http=object(),
+            user_id="", token="test-bearer-token",
+        )
+        self.assertEqual(studio_provider_adapters._appx_legacy_headers(row)["User-ID"], "-2")
