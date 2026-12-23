@@ -1180,7 +1180,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
     # A 429 means the provider is actively throttling this session. Do not
     # sleep/retry it automatically; stop detail lookups and retain safe links.
     try:
-        detail_max_retries = max(0, min(int(os.environ.get("YODHA_DETAIL_429_RETRIES", "0")), 3))
+        detail_max_retries = max(0, min(int(os.environ.get("YODHA_DETAIL_429_RETRIES", "1")), 3))
     except (TypeError, ValueError):
         detail_max_retries = 0
     last_detail_request_at = 0.0
