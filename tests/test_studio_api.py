@@ -526,7 +526,7 @@ class YodhaDetailRefreshTests(unittest.TestCase):
 
         self.assertEqual(studio_provider_adapters._yodha_retry_after(LongRetry(), 0), 180.0)
 
-    def test_yodha_detail_lookup_recovers_after_transient_429(self):
+    def test_yodha_detail_lookup_stops_on_first_429(self):
         class FakeResponse:
             headers = {}
             def __init__(self, status_code, payload):
@@ -569,10 +569,9 @@ class YodhaDetailRefreshTests(unittest.TestCase):
         )
         with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
             result = studio_provider_adapters._yodha_folder_extract(row, "batch-1", "Test batch")
-        self.assertEqual(fake.detail_calls, 3)
-        self.assertEqual(len(result["items"]), 1)
-        self.assertIn("/videos/refreshed/", result["items"][0]["url"])
-        self.assertFalse(any("remained rate-limited" in warning for warning in result["warnings"]))
+        self.assertEqual(fake.detail_calls, 1)
+        self.assertEqual(result["items"], [])
+        self.assertTrue(any("remained rate-limited" in warning for warning in result["warnings"]))
 
     def test_yodha_refreshes_more_than_eight_stale_video_rows(self):
         class FakeResponse:
@@ -777,7 +776,7 @@ class YodhaDetailRefreshTests(unittest.TestCase):
         )
         with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
             result = studio_provider_adapters._yodha_folder_extract(row, "batch-1", "Test batch")
-        self.assertEqual(fake.detail_calls, 3)
+        self.assertEqual(fake.detail_calls, 1)
         self.assertEqual(result["items"], [])
         self.assertTrue(any("stale CDN URLs were excluded" in warning for warning in result["warnings"]))
 
