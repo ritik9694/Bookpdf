@@ -87,7 +87,6 @@ class YodhaSafeMediaTests(unittest.TestCase):
             http=http,
             user_id="user-1",
             token="test-token",
-            token="test-token",
             extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
         )
 
@@ -267,6 +266,7 @@ class YodhaSafeMediaTests(unittest.TestCase):
         http = SubjectSession()
         row = adapters.ProviderSession(
             slug="yodha", kind="appx_universal", http=http,
+            token="test-token",
             extra={"base": "https://yodhaappapi.classx.co.in", "provider_config": {}},
         )
         with patch.object(adapters, "_get", lambda _session_id: row), patch.object(
