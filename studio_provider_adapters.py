@@ -1292,7 +1292,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                         if len(items) > before_video_links:
                             continue
 
-                                        # A stale CDN URL or expired ClassX edge token warrants one targeted detail lookup.
+                    # A stale CDN URL or expired ClassX edge token warrants one targeted detail lookup.
                     # Do not stop arbitrarily after eight lessons: pace calls and
                     # honour Retry-After, while retaining a hard safety ceiling.
                     if detail_rate_limited:
@@ -1361,7 +1361,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                             media_kind = "pdf" if ("pdf" in field.lower() or "document" in field.lower()) else "video"
                                             detail_raw.append((raw, media_kind, entry_key))
 
-                                                fresh_detail_count = 0
+                        fresh_detail_count = 0
                         for raw, media_kind, encryption_key in detail_raw:
                             decoded = _decrypt_appx(raw)
                             if not decoded:
@@ -1381,7 +1381,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                       encryption_key=encryption_key)
                             fresh_detail_count += max(0, len(items) - before_detail)
 
-                                                if stale_yodha_host and fresh_detail_count == 0:
+                        if stale_yodha_host and fresh_detail_count == 0:
                             warnings.append("Video {}: provider returned no fresh playback URL; stale CDN URL was excluded.".format(node_id[:50]))
                     except Exception as exc:
                         # A failed refresh must not reintroduce the known-stale CDN URL.
@@ -1418,7 +1418,7 @@ def _yodha_folder_extract(row: ProviderSession, batch_id: str, title: str) -> Di
                                                   sequence=video_count,
                                                   encryption_key=entry_key)
 
-                        if len(rows) < page_size:
+            if len(rows) < page_size:
                 break
             if len(items) >= MAX_ITEMS:
                 break
