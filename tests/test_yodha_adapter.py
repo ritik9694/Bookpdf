@@ -54,6 +54,7 @@ class FakeYodhaSession:
                     "id": "video-keyed",
                     "material_type": "VIDEO",
                     "Title": "Encrypted key lecture",
+                    "download_link": encrypt_appx("https://cdn.example.in/keyed/720p/lesson.m3u8"),
                     "encrypted_links": [{
                         "path": encrypt_appx("https://cdn.example.in/keyed/720p/lesson.m3u8"),
                         "key": encrypt_appx(base64.b64encode(b"0123456789abcdef").decode("ascii")),
