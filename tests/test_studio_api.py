@@ -509,6 +509,50 @@ class StudioApiTests(unittest.TestCase):
         self.assertFalse(result["warnings"])
 
 
+class YodhaFolderWiseLegacyFallbackTests(unittest.TestCase):
+    def test_folder_wise_yodha_batch_skips_empty_legacy_subject_catalogue(self):
+        class FakeResponse:
+            status_code = 200
+            def __init__(self, payload): self.payload = payload
+            def json(self): return self.payload
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+                self.calls = []
+            def get(self, url, params=None, **kwargs):
+                self.calls.append(url)
+                if url.endswith("/get/course_by_id"):
+                    return FakeResponse({"data": [{"course_name": "Test batch"}]})
+                raise AssertionError("Unexpected legacy endpoint: " + url)
+
+        fake = FakeSession()
+        row = studio_provider_adapters.ProviderSession(
+            slug="yodha", kind="appx_universal", http=fake,
+            user_id="", token="test-token",
+            extra={
+                "base": "https://yodha.example.in",
+                "provider_config": {},
+                "appx_catalog_items": {
+                    "161": {
+                        "id_fields": {"id": "161"},
+                        "safe_meta": {"folder_wise_course": "1"},
+                        "keys": ["id", "folder_wise_course"],
+                    }
+                },
+            },
+        )
+        stored = studio_provider_adapters._store(row)
+        with patch.object(studio_provider_adapters, "_yodha_folder_extract",
+                          return_value={"batch": {"id": "161", "name": "Test batch"},
+                                        "items": [], "warnings": []}):
+            result = studio_provider_adapters.extract(stored["session_id"], "161")
+        self.assertFalse(any(url.endswith("/get/allsubjectfrmlivecourseclass")
+                             for url in fake.calls))
+        self.assertFalse(any("No subjects returned" in warning for warning in result["warnings"]))
+        studio_provider_adapters.logout(stored["session_id"])
+
+
 class YodhaDetailRefreshTests(unittest.TestCase):
     def test_retry_after_is_bounded_and_falls_back_to_backoff(self):
         class Response:
@@ -553,6 +597,7 @@ class YodhaDetailRefreshTests(unittest.TestCase):
                     }]})
                 if url.endswith("/get/fetchVideoDetailsById"):
                     self.detail_calls += 1
+                    self.detail_headers = kwargs.get("headers") or {}
                     if self.detail_calls <= 2:
                         return FakeResponse(429, {"message": "rate limited"})
                     return FakeResponse(200, {"data": {
@@ -570,6 +615,8 @@ class YodhaDetailRefreshTests(unittest.TestCase):
         with patch.object(studio_provider_adapters.time, "sleep", lambda _seconds: None):
             result = studio_provider_adapters._yodha_folder_extract(row, "batch-1", "Test batch")
         self.assertEqual(fake.detail_calls, 1)
+        self.assertEqual(fake.detail_headers.get("source"), "website")
+        self.assertEqual(fake.detail_headers.get("User-ID"), "user-1")
         self.assertEqual(result["items"], [])
         self.assertTrue(any("remained rate-limited" in warning for warning in result["warnings"]))
 
