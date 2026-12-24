@@ -146,8 +146,57 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 if not isinstance(resource, dict):
                     continue
                 name = str(resource.get("Title") or "Untitled")
-                for key, kind in (("download_link", "video"), ("pdf_link", "pdf")):
-                    encrypted = resource.get(key)
+
+                # The topic-list endpoint can return retired AppX CDN URLs.
+                # Resolve each video by its provider video ID using the same
+                # website detail endpoint used by current AppX extractors.
+                # Keep the original encrypted link as a fallback only when the
+                # provider does not return a fresh URL.
+                video_encrypted = resource.get("download_link")
+                video_id = resource.get("id")
+                if video_id and video_encrypted:
+                    try:
+                        detail_headers = {
+                            "Client-Service": "Appx",
+                            "source": "website",
+                            "Auth-Key": "appxapi",
+                            "Authorization": row.token,
+                            "User-ID": row.user_id,
+                            "User-Id": row.user_id,
+                        }
+                        detail_payload = get(
+                            "/get/fetchVideoDetailsById",
+                            {
+                                "course_id": batch_id,
+                                "video_id": str(video_id),
+                                "ytflag": "0",
+                                "folder_wise_course": "0",
+                            },
+                            "Video detail",
+                        )
+                        detail_payload_data = detail_payload.get("data")
+                        if isinstance(detail_payload_data, dict):
+                            fresh = detail_payload_data.get("download_link")
+                            if fresh:
+                                video_encrypted = fresh
+                            else:
+                                encrypted_links = detail_payload_data.get("encrypted_links") or []
+                                for link in encrypted_links:
+                                    if isinstance(link, dict) and link.get("path"):
+                                        video_encrypted = link["path"]
+                                        break
+                            name = str(detail_payload_data.get("Title") or name)
+                    except Exception as exc:
+                        warnings.append(
+                            "Fresh URL lookup failed for {} ({}); using topic URL fallback.".format(
+                                name[:60], str(exc)[:100]
+                            )
+                        )
+
+                for key, kind, encrypted in (
+                    ("download_link", "video", video_encrypted),
+                    ("pdf_link", "pdf", resource.get("pdf_link")),
+                ):
                     if not encrypted:
                         continue
                     try:
