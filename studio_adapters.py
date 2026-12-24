@@ -164,16 +164,18 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                             "User-ID": row.user_id,
                             "User-Id": row.user_id,
                         }
-                        detail_payload = get(
-                            "/get/fetchVideoDetailsById",
-                            {
+                        detail_response = row.http.get(
+                            MG_BASE + "/get/fetchVideoDetailsById",
+                            params={
                                 "course_id": batch_id,
                                 "video_id": str(video_id),
                                 "ytflag": "0",
                                 "folder_wise_course": "0",
                             },
-                            "Video detail",
+                            headers=detail_headers,
+                            timeout=(8, 30),
                         )
+                        detail_payload = _json_response(detail_response, "Video detail")
                         detail_payload_data = detail_payload.get("data")
                         if isinstance(detail_payload_data, dict):
                             fresh = detail_payload_data.get("download_link")
