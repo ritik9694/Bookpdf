@@ -249,8 +249,9 @@ $("#webProvider").onchange=()=>{
 };
 webProviderFields();
 $("#webLogin").onclick=async()=>{
- const slug=$("#webProvider").value,username=$("#webUsername").value.trim(),
-       password=$("#webPassword").value,token=$("#webToken").value.trim();
+ const slug=$("#webProvider").value;let username=$("#webUsername").value.trim(),
+       password=$("#webPassword").value;const token=$("#webToken").value.trim();
+ if(slug==="vidyagram"&&!password&&username.includes("*")){const parts=username.split("*");username=parts.shift().trim();password=parts.join("*").trim();}
  const cfg=providers.find(x=>x.slug===slug), mode=cfg?.auth_mode||"login_token";
  const needsToken=webTokenOnly.has(slug)||mode==="bearer"||mode==="header";
  const needsCredentials=!needsToken&&mode!=="none";
