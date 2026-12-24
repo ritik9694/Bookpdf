@@ -896,8 +896,25 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
                      "phoneNumber": identity, "username": identity, "password": password}
                     if mobile_login else {"email": identity, "username": identity,
                                           "mobile": identity, "password": password})
-            data = _json(http.post("https://backend.vidyagramar.com" + endpoint,
-                                   json=body, timeout=25), "Vidyagram login")
+            response = http.post("https://backend.vidyagramar.com" + endpoint,
+                                  json=body, timeout=25)
+            if response.status_code < 200 or response.status_code >= 300:
+                # Preserve the upstream validation message so HTTP 400 can be
+                # diagnosed without logging credentials or the submitted body.
+                try:
+                    error_payload = response.json()
+                except Exception:
+                    error_payload = {}
+                upstream_message = ""
+                if isinstance(error_payload, dict):
+                    upstream_message = str(error_payload.get("message") or
+                                            error_payload.get("msg") or
+                                            error_payload.get("error") or
+                                            error_payload.get("detail") or "")
+                upstream_message = upstream_message.strip()[:180]
+                suffix = f": {upstream_message}" if upstream_message else ""
+                raise ValueError(f"Vidyagram login failed (HTTP {response.status_code}){suffix}")
+            data = _json(response, "Vidyagram login")
             auth = _find_token(data)
             if not auth:
                 raise ValueError("Vidyagram login response did not contain an access token.")
