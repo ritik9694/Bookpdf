@@ -192,7 +192,9 @@ $("#mgExtract").onclick=async()=>{
   const got=(d.items||[]).map(x=>({name:x.name,url:x.url,type:x.type,subject:x.subject,topic:x.topic}));
   items=items.concat(got);$("#batchName").value=d.batch?.name||"MGConcept Batch";$("#batchId").value=batchId;
   update();view("batch");
-  $("#mgExtractStatus").textContent="Imported "+got.length+" links. "+(d.warnings?.length?d.warnings.length+" item(s) skipped; return to Provider Adapters for details.":"No decoding warnings.");
+  const warningList=Array.isArray(d.warnings)?d.warnings.map((w,i)=>(i+1)+". "+String(w)).join("\n"):"";
+  $("#mgExtractStatus").style.whiteSpace="pre-wrap";
+  $("#mgExtractStatus").textContent="Imported "+got.length+" links. "+(d.warnings?.length?d.warnings.length+" warning(s):\n"+warningList:"No extraction warnings.");
  }catch(e){$("#mgExtractStatus").textContent="Extraction failed: "+e.message}
  finally{$("#mgExtract").disabled=false}
 };
