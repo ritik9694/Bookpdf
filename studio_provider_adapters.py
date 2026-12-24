@@ -262,7 +262,8 @@ def _vidyagram_media_kind(url: str, field: str, value: Dict[str, Any]) -> str:
             any(token in declared for token in ("video", "lecture", "recording")) or
             mime.startswith("video/")):
         return "video"
-    if any(token in key for token in ("document", "ebook", "e_book", "note", "attachment")):
+    if (any(token in key for token in ("document", "ebook", "e_book", "note", "attachment")) or
+            any(token in declared for token in ("document", "ebook", "e_book", "book", "notes", "handout"))):
         return "pdf"
     return "other"
 
@@ -350,9 +351,14 @@ def _vidyagram_walk(row: ProviderSession, value: Any, items: list, visited: set,
     for key, child in value.items():
         if isinstance(child, (dict, list)):
             key_lower = str(key).lower()
-            child_subject = here_subject or (str(key) if "subject" in key_lower else subject)
-            child_topic = here_topic or (str(key) if any(x in key_lower for x in
-                                ("topic", "chapter", "lesson", "unit")) else topic)
+            child_subject = (here_subject or _vidyagram_name(child)
+                             if "subject" in key_lower and isinstance(child, dict)
+                             else here_subject or (str(key) if "subject" in key_lower else subject))
+            child_topic = (here_topic or _vidyagram_name(child)
+                           if any(x in key_lower for x in ("topic", "chapter", "lesson", "unit"))
+                           and isinstance(child, dict)
+                           else here_topic or (str(key) if any(x in key_lower for x in
+                                ("topic", "chapter", "lesson", "unit")) else topic))
             _vidyagram_walk(row, child, items, visited, child_subject,
                             child_topic, diagnostics, seen_urls)
 
