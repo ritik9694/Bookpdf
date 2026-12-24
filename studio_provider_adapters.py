@@ -219,37 +219,81 @@ def _vidyagram_id(item: Dict[str, Any]) -> str:
                item.get("course_id") or item.get("batchId") or item.get("folderId") or "")
 
 
+def _vidyagram_media_url(value: Any) -> str:
+    """Accept direct URLs or simple Base64 wrappers containing a plain URL.
+
+    This deliberately does not decrypt AES/DRM payloads or manufacture access
+    to protected streams; those require the provider's authorized playback flow.
+    """
+    raw = str(value or "").strip()
+    direct = _safe_url(raw)
+    if direct:
+        return direct
+    compact = raw.replace(" ", "+")
+    if not compact or len(compact) > 16384:
+        return ""
+    try:
+        padded = compact + "=" * (-len(compact) % 4)
+        decoded = base64.b64decode(padded.encode("ascii"), altchars=b"-_", validate=True)
+        candidate = decoded.decode("utf-8").strip()
+        return _safe_url(candidate)
+    except Exception:
+        return ""
+
+
 def _vidyagram_walk(row: ProviderSession, value: Any, items: list, visited: set,
-                     subject: str = "", topic: str = "") -> None:
+                     subject: str = "", topic: str = "",
+                     diagnostics: Optional[Dict[str, int]] = None) -> None:
     if len(items) >= MAX_ITEMS:
         return
     if isinstance(value, list):
         for child in value:
-            _vidyagram_walk(row, child, items, visited, subject, topic)
+            _vidyagram_walk(row, child, items, visited, subject, topic, diagnostics)
         return
     if not isinstance(value, dict):
         return
     here_subject = str(value.get("subjectName") or value.get("subject_name") or subject)
     here_topic = str(value.get("topicName") or value.get("topic_name") or value.get("title") or topic)
+    media_fields = {"download_link", "downloadlink", "pdf_link", "pdflink",
+                    "video_url", "videourl", "file_url", "fileurl", "media_url",
+                    "mediaurl", "stream_url", "streamurl", "url", "src", "link"}
     for key, child in value.items():
-        if isinstance(child, str) and _safe_url(child):
-            kind = "pdf" if "pdf" in key.lower() or child.lower().split("?")[0].endswith(".pdf") else "video"
-            _item(items, _vidyagram_name(value), child, kind,
+        if not isinstance(child, str) or not child.strip():
+            continue
+        normalized_key = str(key).lower().replace("-", "_")
+        url = _vidyagram_media_url(child)
+        if url:
+            kind = ("pdf" if "pdf" in normalized_key or
+                    urlparse(url).path.lower().endswith(".pdf") else "video")
+            _item(items, _vidyagram_name(value), url, kind,
                   subject=here_subject, topic=here_topic)
-    # Folder IDs are resolved only through the documented course-folders endpoint.
+        elif normalized_key in media_fields and diagnostics is not None:
+            diagnostics["unresolved_media_fields"] = diagnostics.get("unresolved_media_fields", 0) + 1
+
+    # Resolve only explicit folder references through the provider's folder API.
+    folder_kind = str(value.get("type") or value.get("kind") or
+                      value.get("resourceType") or value.get("contentType") or "").lower()
     folder_id = str(value.get("folderId") or value.get("folder_id") or
-                    (value.get("id") if str(value.get("type") or "").lower() in ("folder", "directory") else "") or "")
+                    value.get("directoryId") or value.get("directory_id") or
+                    (value.get("id") or value.get("_id")
+                     if folder_kind in ("folder", "directory", "course_folder", "course-folder")
+                     else "") or "")
     if folder_id and folder_id not in visited and len(visited) < 500:
         visited.add(folder_id)
         base = "https://backend.vidyagramar.com"
-        payload = _json(row.http.get(base + "/api/course-folders/" + folder_id, timeout=30),
-                        "Vidyagram folder")
-        _vidyagram_walk(row, payload, items, visited, here_subject, here_topic)
+        try:
+            response = row.http.get(base + "/api/course-folders/" + folder_id, timeout=30)
+            payload = _json(response, "Vidyagram folder")
+            _vidyagram_walk(row, payload, items, visited, here_subject, here_topic, diagnostics)
+        except Exception:
+            if diagnostics is not None:
+                diagnostics["folder_lookup_failures"] = diagnostics.get("folder_lookup_failures", 0) + 1
     for key, child in value.items():
         if isinstance(child, (dict, list)):
             _vidyagram_walk(row, child, items, visited,
                             here_subject or (key if "subject" in key.lower() else subject),
-                            here_topic or (key if "topic" in key.lower() else topic))
+                            here_topic or (key if "topic" in key.lower() else topic),
+                            diagnostics)
 
 
 def _vidyagram_catalog(row: ProviderSession) -> List[Dict[str, Any]]:
@@ -865,9 +909,18 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     payload = _json(folder_response, "Vidyagram course folder")
             except Exception:
                 pass
-        _vidyagram_walk(row, payload, items, {batch_id} if batch_id != "VG-EBOOKS-PACK" else set())
+        diagnostics: Dict[str, int] = {}
+        _vidyagram_walk(row, payload, items,
+                        {batch_id} if batch_id != "VG-EBOOKS-PACK" else set(),
+                        diagnostics=diagnostics)
+        unresolved = diagnostics.get("unresolved_media_fields", 0)
+        folder_failures = diagnostics.get("folder_lookup_failures", 0)
+        if unresolved:
+            warnings.append("{} media field(s) were not direct URLs or plain-URL Base64 values; encrypted/DRM payloads were left untouched.".format(unresolved))
+        if folder_failures:
+            warnings.append("{} folder lookup(s) failed; remaining accessible folder data was retained.".format(folder_failures))
         if not items:
-            warnings.append("No direct HTTP(S) media URLs were present in the returned batch/folder data. Placeholder or app-only references were not treated as playable links.")
+            warnings.append("No directly playable HTTP(S) media URLs were found in the returned batch/folder data. Encrypted, DRM or app-only references are not treated as playable links.")
     if row.kind == "appx_universal" and row.slug == "yodha":
         # Run the current folder-tree extractor first, then also run the original
         # txtExtractor AppX subject/topic/concept pipeline as a compatibility
