@@ -500,9 +500,13 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
         else:
             if not username.strip() or not password:
                 raise ValueError("Vidyagram mobile/email and password, or a valid access token, are required.")
-            mobile_login = username.strip().isdigit()
-            endpoint = "/api/users/mobile-login" if mobile_login else "/api/users/login"
             identity = username.strip()
+            # Accept common phone input forms (+country code, spaces, hyphens),
+            # instead of accidentally routing them to email login.
+            mobile_login = ("@" not in identity and
+                            bool(re.fullmatch(r"\+?[0-9\s().-]{8,24}", identity)) and
+                            sum(ch.isdigit() for ch in identity) >= 8)
+            endpoint = "/api/users/mobile-login" if mobile_login else "/api/users/login"
             body = ({"mobile": identity, "mobileNumber": identity, "phone": identity,
                      "phoneNumber": identity, "username": identity, "password": password}
                     if mobile_login else {"email": identity, "username": identity,
