@@ -892,10 +892,12 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
                             bool(re.fullmatch(r"\+?[0-9\s().-]{8,24}", identity)) and
                             sum(ch.isdigit() for ch in identity) >= 8)
             endpoint = "/api/users/mobile-login" if mobile_login else "/api/users/login"
-            body = ({"mobile": identity, "mobileNumber": identity, "phone": identity,
-                     "phoneNumber": identity, "username": identity, "password": password}
-                    if mobile_login else {"email": identity, "username": identity,
-                                          "mobile": identity, "password": password})
+            # The Vidyagram API validates a strict login DTO. Sending
+            # several aliases (mobileNumber/phone/username) causes HTTP 400
+            # "Validation failed" even when the account credentials are valid.
+            # Use only the field accepted by the matching endpoint.
+            body = ({"mobile": identity, "password": password}
+                    if mobile_login else {"email": identity, "password": password})
             response = http.post("https://backend.vidyagramar.com" + endpoint,
                                   json=body, timeout=25)
             if response.status_code < 200 or response.status_code >= 300:
