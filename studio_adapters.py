@@ -121,6 +121,38 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
 
     items = []
     warnings = []
+    rate_limited = False
+
+    def get_topic_content(params: Dict[str, str]) -> Dict[str, Any]:
+        # Topic-content is the provider's rate-limited endpoint. Retry only
+        # this request, honoring Retry-After and using bounded backoff.
+        response = None
+        for attempt in range(4):
+            response = row.http.get(
+                MG_BASE + "/get/livecourseclassbycoursesubtopconceptapiv3",
+                params=params,
+                timeout=(8, 30),
+            )
+            if response.status_code != 429:
+                return _json_response(response, "Topic content")
+            if attempt == 3:
+                break
+            retry_after = response.headers.get("Retry-After")
+            delay = None
+            if retry_after:
+                try:
+                    delay = max(0.0, float(retry_after))
+                except (TypeError, ValueError):
+                    try:
+                        from email.utils import parsedate_to_datetime
+                        delay = max(0.0, parsedate_to_datetime(retry_after).timestamp() - time.time())
+                    except (TypeError, ValueError, OverflowError):
+                        delay = None
+            if delay is None:
+                delay = (3, 8, 15)[attempt]
+            time.sleep(min(delay, 90.0))
+        return _json_response(response, "Topic content")
+
     for subject in subject_data:
         if not isinstance(subject, dict) or not subject.get("subjectid"):
             continue
@@ -134,11 +166,18 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
             if not isinstance(topic, dict) or not topic.get("topicid"):
                 continue
             topic_id = str(topic["topicid"])
-            content_data = get(
-                "/get/livecourseclassbycoursesubtopconceptapiv3",
-                {"courseid": batch_id, "subjectid": subject_id, "topicid": topic_id, "start": "-1"},
-                "Topic content",
-            ).get("data")
+            try:
+                content_data = get_topic_content({
+                    "courseid": batch_id, "subjectid": subject_id,
+                    "topicid": topic_id, "start": "-1",
+                }).get("data")
+            except Exception as exc:
+                warnings.append("Topic {} content unavailable: {}.".format(topic_id, str(exc)[:120]))
+                if "HTTP 429" in str(exc):
+                    warnings.append("Provider rate limit persisted after bounded retries; remaining topic requests were paused. Re-run extraction after the provider cooldown.")
+                    rate_limited = True
+                    break
+                continue
             if not isinstance(content_data, list):
                 warnings.append("Skipped topic {}: invalid content response".format(topic_id))
                 continue
@@ -216,6 +255,8 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     if len(items) >= _MAX_ITEMS:
                         warnings.append("Stopped at the {} resource safety limit.".format(_MAX_ITEMS))
                         return {"batch": {"id": batch_id, "name": title}, "items": items, "warnings": warnings}
+        if rate_limited:
+            break
     return {"batch": {"id": batch_id, "name": title}, "items": items, "warnings": warnings}
 
 
