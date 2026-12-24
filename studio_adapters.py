@@ -122,6 +122,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
     items = []
     warnings = []
     rate_limited = False
+    video_detail_rate_limited = False
 
     def get_topic_content(params: Dict[str, str]) -> Dict[str, Any]:
         # Topic-content is the provider's rate-limited endpoint. Retry only
@@ -193,7 +194,7 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 # provider does not return a fresh URL.
                 video_encrypted = resource.get("download_link")
                 video_id = resource.get("id")
-                if video_id and video_encrypted:
+                if video_id and video_encrypted and not video_detail_rate_limited:
                     try:
                         detail_headers = {
                             "Client-Service": "Appx",
@@ -203,30 +204,58 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                             "User-ID": row.user_id,
                             "User-Id": row.user_id,
                         }
-                        detail_response = row.http.get(
-                            MG_BASE + "/get/fetchVideoDetailsById",
-                            params={
-                                "course_id": batch_id,
-                                "video_id": str(video_id),
-                                "ytflag": "0",
-                                "folder_wise_course": "0",
-                            },
-                            headers=detail_headers,
-                            timeout=(8, 30),
-                        )
-                        detail_payload = _json_response(detail_response, "Video detail")
-                        detail_payload_data = detail_payload.get("data")
-                        if isinstance(detail_payload_data, dict):
-                            fresh = detail_payload_data.get("download_link")
-                            if fresh:
-                                video_encrypted = fresh
-                            else:
-                                encrypted_links = detail_payload_data.get("encrypted_links") or []
-                                for link in encrypted_links:
-                                    if isinstance(link, dict) and link.get("path"):
-                                        video_encrypted = link["path"]
-                                        break
-                            name = str(detail_payload_data.get("Title") or name)
+                        detail_params = {
+                            "course_id": batch_id,
+                            "video_id": str(video_id),
+                            "ytflag": "0",
+                            "folder_wise_course": "0",
+                        }
+                        detail_response = None
+                        for attempt in range(4):
+                            detail_response = row.http.get(
+                                MG_BASE + "/get/fetchVideoDetailsById",
+                                params=detail_params,
+                                headers=detail_headers,
+                                timeout=(8, 30),
+                            )
+                            if detail_response.status_code != 429:
+                                break
+                            if attempt == 3:
+                                video_detail_rate_limited = True
+                                warnings.append(
+                                    "Video-detail API remained rate-limited after bounded retries; remaining fresh URL lookups were paused. Topic URLs were retained as fallback."
+                                )
+                                break
+                            retry_after = detail_response.headers.get("Retry-After")
+                            delay = None
+                            if retry_after:
+                                try:
+                                    delay = max(0.0, float(retry_after))
+                                except (TypeError, ValueError):
+                                    try:
+                                        from email.utils import parsedate_to_datetime
+                                        delay = max(0.0, parsedate_to_datetime(retry_after).timestamp() - time.time())
+                                    except (TypeError, ValueError, OverflowError):
+                                        delay = None
+                            if delay is None:
+                                delay = (3, 8, 15)[attempt]
+                            time.sleep(min(delay, 90.0))
+                        if not video_detail_rate_limited or (detail_response and detail_response.status_code != 429):
+                            detail_payload = _json_response(detail_response, "Video detail")
+                            detail_payload_data = detail_payload.get("data")
+                            if isinstance(detail_payload_data, list):
+                                detail_payload_data = next((x for x in detail_payload_data if isinstance(x, dict)), None)
+                            if isinstance(detail_payload_data, dict):
+                                fresh = detail_payload_data.get("download_link")
+                                if fresh:
+                                    video_encrypted = fresh
+                                else:
+                                    encrypted_links = detail_payload_data.get("encrypted_links") or []
+                                    for link in encrypted_links:
+                                        if isinstance(link, dict) and link.get("path"):
+                                            video_encrypted = link["path"]
+                                            break
+                                name = str(detail_payload_data.get("Title") or name)
                     except Exception as exc:
                         warnings.append(
                             "Fresh URL lookup failed for {} ({}); using topic URL fallback.".format(
