@@ -441,20 +441,29 @@ def _vidyagram_path_extract(row: ProviderSession, batch_id: str,
                 ("Batch " + str(batch_id))).strip()
 
     def add_pdf_resources(value: Any, prefix: str, subject: str, topic: str) -> None:
+        """Collect only provider-declared/document-shaped PDFs, preserving signed URLs."""
         if isinstance(value, dict):
+            display_name = (value.get("title") or value.get("name") or
+                            value.get("fileName") or value.get("file_name") or prefix)
             for key, child in value.items():
-                if isinstance(child, str):
-                    link = _safe_url(child)
-                    if (link and ("pdf" in str(key).lower() or
-                                  "document" in str(key).lower() or
-                                  urlparse(link).path.lower().endswith(".pdf")) and
+                key_lower = str(key).lower()
+                candidates = child if isinstance(child, list) else [child]
+                for candidate in candidates:
+                    if not isinstance(candidate, str):
+                        if isinstance(candidate, (dict, list)):
+                            add_pdf_resources(candidate, str(display_name), subject, topic)
+                        continue
+                    link = _vidyagram_media_url(candidate)
+                    is_document_field = any(part in key_lower for part in
+                                            ("pdf", "document", "ebook", "e_book", "note", "attachment"))
+                    is_pdf_url = bool(link and urlparse(link).path.lower().endswith(".pdf"))
+                    if (link and (is_document_field or is_pdf_url) and
+                            _vidyagram_media_kind(link, key_lower, value) == "pdf" and
                             link not in seen_urls):
-                        _item(items, value.get("title") or prefix, link, "pdf",
+                        _item(items, display_name, link, "pdf",
                               subject=subject, topic=topic,
                               source_provider="vidyagram")
                         seen_urls.add(link)
-                elif isinstance(child, (dict, list)):
-                    add_pdf_resources(child, prefix, subject, topic)
         elif isinstance(value, list):
             for child in value:
                 add_pdf_resources(child, prefix, subject, topic)
@@ -498,7 +507,21 @@ def _vidyagram_path_extract(row: ProviderSession, batch_id: str,
                     timeout=25,
                 ), "Vidyagram class playback")
                 playback_data = playback.get("data") if isinstance(playback.get("data"), dict) else {}
-                media_url = _safe_url(playback_data.get("url"))
+                # The backend may return the signed HLS URL under different
+                # playback field names. Use only URL fields from this response;
+                # never synthesize, re-sign, or rewrite Bunny CDN tokens.
+                media_url = ""
+                for media_key in ("url", "playbackUrl", "playback_url", "hlsUrl",
+                                  "hls_url", "videoUrl", "video_url", "streamUrl",
+                                  "stream_url", "src"):
+                    candidate = _vidyagram_media_url(playback_data.get(media_key))
+                    if not candidate:
+                        continue
+                    candidate_path = urlparse(candidate).path.lower()
+                    if (candidate_path.endswith((".m3u8", ".mp4", ".m4v", ".webm", ".mpd")) or
+                            media_key.lower() not in ("url", "src")):
+                        media_url = candidate
+                        break
                 if media_url and media_url not in seen_urls:
                     _item(items, class_title, media_url, "video",
                           subject=subject, topic=topic,
