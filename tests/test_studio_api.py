@@ -111,63 +111,90 @@ class StudioApiTests(unittest.TestCase):
             self.assertEqual(expired.status_code, 400)
 
     def test_vidyagram_authenticated_adapter_flow(self):
+        import base64
+        from Crypto.Cipher import AES
+        from Crypto.Util.Padding import pad
+
+        def encrypted_url(url):
+            cipher = AES.new(b"638udh3829162018", AES.MODE_CBC, b"fedcba9876543210")
+            return base64.b64encode(cipher.encrypt(pad(url.encode(), AES.block_size))).decode()
+
         class FakeResponse:
             status_code = 200
-            def __init__(self, payload):
-                self.payload = payload
-            def json(self):
-                return self.payload
+            def __init__(self, payload): self.payload = payload
+            def json(self): return self.payload
 
         class FakeSession:
             def __init__(self):
                 self.headers = {}
-            def post(self, url, **kwargs):
-                if url.endswith("/api/users/mobile-login"):
-                    return FakeResponse({"data": {"access_token": "vg-test-jwt",
-                                                  "user": {"_id": "user-1"}}})
-                if url.endswith("/api/courses/by-id-2"):
-                    self.course_detail_body = kwargs.get("json")
-                    return FakeResponse({"data": {"title": "CALCULATION KING – ULTRA CALCI BATCH 1.1"}})
-                raise AssertionError("Unexpected Vidyagram POST: " + url)
-            def get(self, url, params=None, **kwargs):
+                self.login_request = None
+                self.content_params = []
+
+            def post(self, url, data=None, headers=None, **kwargs):
+                self.login_request = (url, dict(data or {}), dict(headers or {}))
+                return FakeResponse({"data": {"userid": "vg-user-1", "token": "vg-appx-token"}})
+
+            def get(self, url, params=None, headers=None, **kwargs):
                 params = params or {}
-                if url.endswith("/api/courses/active"):
+                if url.endswith("/get/mycourse"):
+                    self.assert_batch_user = params.get("userid")
                     return FakeResponse({"data": [
-                        {"_id": "6af60687ffad9f2e8208e5cb",
-                         "title": "CALCULATION KING – ULTRA CALCI BATCH 1.1"}
+                        {"id": "vg-batch-1", "course_name": "CALCULATION KING"}
                     ]})
-                if url.endswith("/api/courses/6af60687ffad9f2e8208e5cb/folder"):
-                    return FakeResponse({"data": {
-                        "classes": [{
-                            "classId": "class-1",
-                            "title": "Lecture 1",
-                            "pdfUrl": "https://cdn.example.in/notes.pdf"
-                        }],
-                        "folders": []
-                    }})
-                if url.endswith("/api/classes/class-1/playback"):
-                    return FakeResponse({"data": {"url": "https://cdn.example.in/lesson.m3u8"}})
+                if url.endswith("/get/allsubjectfrmlivecourseclass"):
+                    self.subject_params = dict(params)
+                    return FakeResponse({"data": [
+                        {"subjectid": "vg-sub-1", "subject_name": "Maths"}
+                    ]})
+                if url.endswith("/get/alltopicfrmlivecourseclass"):
+                    self.topic_params = dict(params)
+                    return FakeResponse({"data": [
+                        {"topicid": "vg-topic-1", "topic_name": "Algebra"}
+                    ]})
+                if url.endswith("/get/livecourseclassbycoursesubtopconceptapiv3"):
+                    self.content_params.append(dict(params))
+                    return FakeResponse({"data": [{
+                        "Title": "Lecture 1",
+                        "download_link": encrypted_url("https://cdn.example.in/lecture.m3u8"),
+                        "pdf_link": encrypted_url("https://cdn.example.in/notes.pdf"),
+                    }]})
+                if url.endswith("/get/allconceptfrmlivecourseclass"):
+                    raise AssertionError("Original Vidyagram flow must not request concept IDs")
                 raise AssertionError("Unexpected Vidyagram URL: " + url)
 
-        with patch.object(studio_provider_adapters.requests, "Session", FakeSession):
-            login = self.client.post("/api/adapters/vidyagram/login",
-                                     json={"username": "9876543210", "password": "test-password"})
+        fake = FakeSession()
+        with patch.object(studio_provider_adapters.cloudscraper, "create_scraper", lambda: fake):
+            login = self.client.post("/api/adapters/vidyagram/login", json={
+                "username": "9876543210", "password": "test-password"
+            })
             self.assertEqual(login.status_code, 200)
+            self.assertEqual(fake.login_request[0],
+                             "https://vidyabiharapi.teachx.in/post/userLogin")
+            self.assertEqual(fake.login_request[1], {
+                "email": "9876543210", "password": "test-password"
+            })
+            self.assertEqual(fake.login_request[2].get("User-Id"), "-2")
+            self.assertEqual(fake.login_request[2].get("Auth-Key"), "appxapi")
+
             session_id = login.json()["session_id"]
             listed = self.client.post("/api/adapters/vidyagram/batches",
                                       json={"session_id": session_id})
             self.assertEqual(listed.status_code, 200)
-            self.assertEqual(listed.json()["batches"][0]["id"], "6af60687ffad9f2e8208e5cb")
-            extracted = self.client.post("/api/adapters/vidyagram/extract",
-                                          json={"session_id": session_id,
-                                                "batch_id": "6af60687ffad9f2e8208e5cb"})
+            self.assertEqual(listed.json()["batches"][0]["id"], "vg-batch-1")
+            self.assertEqual(fake.assert_batch_user, "vg-user-1")
+
+            extracted = self.client.post("/api/adapters/vidyagram/extract", json={
+                "session_id": session_id, "batch_id": "vg-batch-1"
+            })
             self.assertEqual(extracted.status_code, 200)
             items = extracted.json()["items"]
             self.assertEqual({x["type"] for x in items}, {"video", "pdf"})
-            self.assertTrue(any(x["url"] == "https://cdn.example.in/lesson.m3u8"
-                                for x in items))
-            self.assertTrue(any(x["url"] == "https://cdn.example.in/notes.pdf"
-                                for x in items))
+            self.assertIn("https://cdn.example.in/lecture.m3u8", [x["url"] for x in items])
+            self.assertIn("https://cdn.example.in/notes.pdf", [x["url"] for x in items])
+            self.assertEqual(fake.content_params[0], {
+                "courseid": "vg-batch-1", "subjectid": "vg-sub-1",
+                "topicid": "vg-topic-1", "start": "-1"
+            })
             self.client.post("/api/adapters/vidyagram/logout", json={"session_id": session_id})
 
 
