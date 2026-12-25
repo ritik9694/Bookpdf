@@ -174,7 +174,7 @@ class StudioApiTests(unittest.TestCase):
             self.assertEqual(fake.login_request[1], {
                 "email": "9876543210", "password": "test-password"
             })
-            self.assertEqual(fake.login_request[2].get("User-Id"), "-2")
+            self.assertEqual(next(v for k, v in fake.login_request[2].items() if k.lower() == "user-id"), "-2")
             self.assertEqual(fake.login_request[2].get("Auth-Key"), "appxapi")
 
             session_id = login.json()["session_id"]
