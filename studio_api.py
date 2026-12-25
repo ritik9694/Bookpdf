@@ -15,7 +15,7 @@ from typing import Any, Optional
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
-from fastapi.responses import RedirectResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 import studio_adapters
@@ -516,7 +516,23 @@ def _validate_hls_proxy_url(raw: str):
     return parsed
 
 
+@app.get("/watch")
+def watch_page(url: str):
+    """Serve a shareable HLS.js player page for an authorized, allowlisted CDN URL."""
+    try:
+        parsed = _validate_hls_proxy_url(url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if not parsed.path.lower().endswith(".m3u8"):
+        raise HTTPException(400, "The browser player accepts HLS .m3u8 URLs only.")
+    page = STUDIO_DIR / "watch.html"
+    if not page.is_file():
+        raise HTTPException(503, "Browser player page is not installed.")
+    return FileResponse(str(page), media_type="text/html",
+                        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
 def _hls_child_url(base_url: str, target: str) -> str:
+
     """Resolve HLS children and retain same-host signed/session query parameters."""
     from urllib.parse import urljoin, urlparse
     absolute = urljoin(base_url, target.strip())
