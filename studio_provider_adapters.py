@@ -995,63 +995,20 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
     if generic_appx:
         return _appx_universal_login(slug, username, password, token, provider_config, user_id)
     if slug == "vidyagram":
-        http = requests.Session()
-        http.headers.update({"Origin": "https://www.vidyagram.online",
-                             "Referer": "https://www.vidyagram.online/",
-                             "Content-Type": "application/json",
-                             "Accept": "application/json, text/plain, */*",
-                             "User-Agent": "Mozilla/5.0"})
-        auth = token.strip().removeprefix("Bearer ").strip()
-        # When an existing bearer token is supplied, the provider may not
-        # return a profile object; preserve the explicitly supplied account ID
-        # for by-id-2 and path-based folder requests.
-        user_id = str(user_id or "").strip()
-        if auth:
-            http.headers["Authorization"] = "Bearer " + auth
-        else:
-            if not username.strip() or not password:
-                raise ValueError("Vidyagram mobile/email and password, or a valid access token, are required.")
-            identity = username.strip()
-            # Accept common phone input forms (+country code, spaces, hyphens),
-            # instead of accidentally routing them to email login.
-            mobile_login = ("@" not in identity and
-                            bool(re.fullmatch(r"\+?[0-9\s().-]{8,24}", identity)) and
-                            sum(ch.isdigit() for ch in identity) >= 8)
-            endpoint = "/api/users/mobile-login" if mobile_login else "/api/users/login"
-            # The Vidyagram API validates a strict login DTO. Sending
-            # several aliases (mobileNumber/phone/username) causes HTTP 400
-            # "Validation failed" even when the account credentials are valid.
-            # Use only the field accepted by the matching endpoint.
-            body = ({"mobile": identity, "password": password}
-                    if mobile_login else {"email": identity, "password": password})
-            response = http.post("https://backend.vidyagramar.com" + endpoint,
-                                  json=body, timeout=25)
-            if response.status_code < 200 or response.status_code >= 300:
-                # Preserve the upstream validation message so HTTP 400 can be
-                # diagnosed without logging credentials or the submitted body.
-                try:
-                    error_payload = response.json()
-                except Exception:
-                    error_payload = {}
-                upstream_message = ""
-                if isinstance(error_payload, dict):
-                    upstream_message = str(error_payload.get("message") or
-                                            error_payload.get("msg") or
-                                            error_payload.get("error") or
-                                            error_payload.get("detail") or "")
-                upstream_message = upstream_message.strip()[:180]
-                suffix = f": {upstream_message}" if upstream_message else ""
-                raise ValueError(f"Vidyagram login failed (HTTP {response.status_code}){suffix}")
-            data = _json(response, "Vidyagram login")
-            auth = _find_token(data)
-            if not auth:
-                raise ValueError("Vidyagram login response did not contain an access token.")
-            http.headers["Authorization"] = "Bearer " + auth
-            user = data.get("user") if isinstance(data.get("user"), dict) else {}
-            user_id = (_find_user_id(data) or
-                       str(user.get("_id") or user.get("id") or "") or user_id)
-        row = ProviderSession(slug, "vidyagram", http, user_id, auth, extra={"catalog": []})
-        return _store(row)
+        # Port the exact original Txtextractor plugins/vidya.py workflow:
+        # Vidyagram's Aditya Ranjan account is served by the Vidya Bihar
+        # TeachX/AppX host, not backend.vidyagramar.com's separate login DTO.
+        return _appx_universal_login(
+            "vidyagram", username, password, token,
+            {
+                "base_url": "https://vidyabiharapi.teachx.in",
+                "legacy_appx_flow": True,
+                "skip_course_detail": True,
+                # The original handler requests topic content without conceptid.
+                "omit_concept_id": True,
+            },
+            user_id,
+        )
     if slug in CLASSX or slug in RWA or slug == "samyak-ias":
         if slug in RWA:
             base = RWA[slug]
@@ -1959,9 +1916,10 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                                    ["1", "4"] if row.slug == "appx-universal" else ["1"])
         # Some AppX tenants use an empty conceptid (rather than a fixed numeric
         # concept) for the v3 content endpoint. Preserve that empty sentinel for Yodha.
-        fallback_concepts = list(dict.fromkeys(
-            str(x) for x in configured_concepts if str(x) or row.slug == "yodha"
-        ))
+        fallback_concepts = ([""] if config.get("omit_concept_id") else
+                             list(dict.fromkeys(
+                                 str(x) for x in configured_concepts if str(x) or row.slug == "yodha"
+                             )))
 
         # The legacy AppX subject/topic/content endpoints in the reference
         # TXT-EXTRACTOR flow use source=website. The folder-tree extractor above
@@ -2081,21 +2039,26 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     continue
                 concept_ids = []
                 concept_error = ""
-                try:
-                    concept_payload = _json(row.http.get(
-                        base + "/get/allconceptfrmlivecourseclass",
-                        params={"courseid": batch_id, "subjectid": sid, "topicid": tid, "start": "-1"},
-                        headers=legacy_headers, timeout=25
-                    ), "Concept list")
-                    for concept in _find_array(concept_payload):
-                        if isinstance(concept, dict):
-                            cid = str(_appx_value(concept, "conceptid", "concept_id", "conceptId", "id"))
-                        else:
-                            cid = str(concept or "") if isinstance(concept, (str, int)) else ""
-                        if cid and cid not in concept_ids:
-                            concept_ids.append(cid)
-                except Exception as exc:
-                    concept_error = str(exc)[:120]
+                if config.get("omit_concept_id"):
+                    # Original Vidya handler calls topic content with topicid,
+                    # courseid, subjectid and start only.
+                    concept_ids = [""]
+                else:
+                    try:
+                        concept_payload = _json(row.http.get(
+                            base + "/get/allconceptfrmlivecourseclass",
+                            params={"courseid": batch_id, "subjectid": sid, "topicid": tid, "start": "-1"},
+                            headers=legacy_headers, timeout=25
+                        ), "Concept list")
+                        for concept in _find_array(concept_payload):
+                            if isinstance(concept, dict):
+                                cid = str(_appx_value(concept, "conceptid", "concept_id", "conceptId", "id"))
+                            else:
+                                cid = str(concept or "") if isinstance(concept, (str, int)) else ""
+                            if cid and cid not in concept_ids:
+                                concept_ids.append(cid)
+                    except Exception as exc:
+                        concept_error = str(exc)[:120]
 
                 if not concept_ids:
                     # Older AppX tenants use fixed concept IDs and may not expose
@@ -2113,8 +2076,10 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     for folder_mode in content_modes:
                         mode_params = {
                             "courseid": batch_id, "subjectid": sid, "topicid": tid,
-                            "conceptid": cid, "start": "-1",
+                            "start": "-1",
                         }
+                        if not config.get("omit_concept_id"):
+                            mode_params["conceptid"] = cid
                         if folder_mode:
                             mode_params["folder_wise_course"] = folder_mode
                         try:
