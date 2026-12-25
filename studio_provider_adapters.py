@@ -1113,14 +1113,41 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
                 try:
                     error_payload = response.json()
                     if isinstance(error_payload, dict):
-                        for key in ("message", "msg", "error", "detail"):
+                        # Validation responses often put field-level errors under
+                        # errors/details while message only says "Validation failed".
+                        for key in ("errors", "details", "validationErrors", "issues"):
                             value = error_payload.get(key)
-                            if isinstance(value, str) and value.strip():
-                                detail = value.strip()
+                            if isinstance(value, dict):
+                                parts = []
+                                for field, issue in list(value.items())[:6]:
+                                    if isinstance(issue, list):
+                                        issue = ", ".join(str(x) for x in issue[:2])
+                                    elif isinstance(issue, dict):
+                                        issue = issue.get("message") or issue.get("msg") or issue.get("type") or "invalid"
+                                    parts.append(f"{field}: {issue}")
+                                if parts:
+                                    detail = "; ".join(parts)[:180]
+                                    break
+                            elif isinstance(value, list) and value:
+                                parts = []
+                                for issue in value[:4]:
+                                    if isinstance(issue, dict):
+                                        field = issue.get("field") or issue.get("path") or issue.get("param") or "field"
+                                        message = issue.get("message") or issue.get("msg") or issue.get("type") or "invalid"
+                                        parts.append(f"{field}: {message}")
+                                    else:
+                                        parts.append(str(issue))
+                                detail = "; ".join(parts)[:180]
                                 break
-                            if isinstance(value, list):
-                                detail = "; ".join(str(x) for x in value[:3])[:160]
-                                break
+                        if not detail:
+                            for key in ("message", "msg", "error", "detail"):
+                                value = error_payload.get(key)
+                                if isinstance(value, str) and value.strip():
+                                    detail = value.strip()
+                                    break
+                                if isinstance(value, list):
+                                    detail = "; ".join(str(x) for x in value[:3])[:160]
+                                    break
                 except Exception:
                     pass
                 detail = re.sub(
