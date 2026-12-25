@@ -1804,16 +1804,20 @@ def refresh_yodha_media(session_id: str, batch_id: str, source_item_id: str,
 
 
 def _appx_legacy_headers(row: ProviderSession) -> Dict[str, str]:
-    """Build the website-profile headers for legacy AppX subject/topic APIs."""
-    return {
+    """Build the legacy AppX headers used by the original provider handlers."""
+    headers = {
         "Client-Service": "Appx",
-        "source": "website",
         "Auth-Key": "appxapi",
         "Authorization": row.token,
         # The reference Yodha bearer-token flow deliberately sends an
         # empty User-ID. Other AppX tenants retain the conventional -2 fallback.
         "User-ID": row.user_id if row.slug == "yodha" else (row.user_id or "-2"),
     }
+    # Vidyagram's original plugins/vidya.py handler does not send the optional
+    # source=website header; preserve its exact upstream request profile.
+    if row.slug != "vidyagram":
+        headers["source"] = "website"
+    return headers
 
 
 def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
