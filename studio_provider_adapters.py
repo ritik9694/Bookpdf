@@ -760,7 +760,7 @@ def _periodic_pathshala_login(username: str, password: str, provider_config: Dic
                         break
         except Exception:
             pass
-        detail = re.sub(r"(?i)(password|token|authorization|cookie)\s*[:=]\s*[^,; ]+", r"\\1=[redacted]", detail)
+        detail = re.sub(r"(?i)(password|token|authorization|cookie)\s*[:=]\s*[^,; ]+", r"\1=[redacted]", detail)
         suffix = f": {detail[:160]}" if detail else ""
         raise ValueError(f"Periodic Pathshala website login failed (HTTP {response.status_code}){suffix}")
     payload = _json(response, "Periodic Pathshala website login")
@@ -1123,10 +1123,10 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
                 except Exception:
                     pass
                 detail = re.sub(
-                    r"(?i)(password|token|authorization|cookie|email|mobile|phone)\\s*[:=]\\s*[^,; ]+",
-                    r"\\1=[redacted]", detail
+                    r"(?i)(password|token|authorization|cookie|email|mobile|phone)\s*[:=]\s*[^,; ]+",
+                    r"\1=[redacted]", detail
                 )
-                detail = re.sub(r"\\b\\d{8,}\\b", "[redacted-number]", detail)
+                detail = re.sub(r"\b\d{8,}\b", "[redacted-number]", detail)
                 suffix = f": {detail[:180]}" if detail else ""
                 raise ValueError(f"Vidyagram login failed (HTTP {response.status_code}){suffix}")
             data = _json(response, "Vidyagram login")
