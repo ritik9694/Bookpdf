@@ -1076,8 +1076,40 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
     if generic_appx:
         return _appx_universal_login(slug, username, password, token, provider_config, user_id)
     if slug == "vidyagram":
-        # Dedicated exact port of the original plugins/vidya.py login contract.
-        return _vidyagram_login(username, password, token, user_id)
+        http = requests.Session()
+        http.headers.update({"Origin": "https://www.vidyagram.online",
+                             "Referer": "https://www.vidyagram.online/",
+                             "Content-Type": "application/json",
+                             "Accept": "application/json, text/plain, */*",
+                             "User-Agent": "Mozilla/5.0"})
+        auth = token.strip().removeprefix("Bearer ").strip()
+        user_id = ""
+        if auth:
+            http.headers["Authorization"] = "Bearer " + auth
+        else:
+            if not username.strip() or not password:
+                raise ValueError("Vidyagram mobile/email and password, or a valid access token, are required.")
+            identity = username.strip()
+            # Accept common phone input forms (+country code, spaces, hyphens),
+            # instead of accidentally routing them to email login.
+            mobile_login = ("@" not in identity and
+                            bool(re.fullmatch(r"\+?[0-9\s().-]{8,24}", identity)) and
+                            sum(ch.isdigit() for ch in identity) >= 8)
+            endpoint = "/api/users/mobile-login" if mobile_login else "/api/users/login"
+            body = ({"mobile": identity, "mobileNumber": identity, "phone": identity,
+                     "phoneNumber": identity, "username": identity, "password": password}
+                    if mobile_login else {"email": identity, "username": identity,
+                                          "mobile": identity, "password": password})
+            data = _json(http.post("https://backend.vidyagramar.com" + endpoint,
+                                   json=body, timeout=25), "Vidyagram login")
+            auth = _find_token(data)
+            if not auth:
+                raise ValueError("Vidyagram login response did not contain an access token.")
+            http.headers["Authorization"] = "Bearer " + auth
+            user = data.get("user") if isinstance(data.get("user"), dict) else {}
+            user_id = str(user.get("_id") or user.get("id") or "")
+        row = ProviderSession(slug, "vidyagram", http, user_id, auth, extra={"catalog": []})
+        return _store(row)
     if slug in CLASSX or slug in RWA or slug == "samyak-ias":
         if slug in RWA:
             base = RWA[slug]
@@ -1939,24 +1971,50 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         return _periodic_folder_extract(row, batch_id, title)
     if row.kind == "vidyagram":
         base = "https://backend.vidyagramar.com"
+        diagnostics: Dict[str, Any] = {}
+        seen_urls = set()
+        visited = {batch_id} if batch_id != "VG-EBOOKS-PACK" else set()
         if batch_id == "VG-EBOOKS-PACK":
             payload = _json(row.http.get(base + "/api/ebooks/all", timeout=35),
                             "Vidyagram e-books")
             title = "Vidyagram E-Books & PDFs"
-            diagnostics: Dict[str, Any] = {}
-            _vidyagram_walk(row, payload, items, set(), diagnostics=diagnostics,
-                            seen_urls=set())
-            if not items:
-                warnings.append("No directly accessible e-book/PDF URLs were returned.")
         else:
             catalog = row.extra.get("catalog") or _vidyagram_catalog(row)
             selected = next((x for x in catalog if _vidyagram_id(x) == batch_id), None)
             if not selected:
                 raise ValueError("Batch is not present in the authenticated Vidyagram active catalog. Refresh batches and try again.")
-            result = _vidyagram_path_extract(row, batch_id, selected)
-            title = (result.get("batch") or {}).get("name") or _vidyagram_name(selected)
-            items.extend(result.get("items") or [])
-            warnings.extend(result.get("warnings") or [])
+            title = _vidyagram_name(selected)
+            # Keep the authenticated catalogue object even when the folder route
+            # returns an empty/partial payload; both can contain unique resources.
+            folder_payload = None
+            folder_errors = []
+            for path in ("/api/course-folders/" + batch_id,
+                         "/courses/folder/" + batch_id):
+                try:
+                    response = row.http.get(base + path, timeout=30)
+                    folder_payload = _json(response, "Vidyagram course folder")
+                    break
+                except Exception as exc:
+                    folder_errors.append(str(exc)[:100])
+            payload = [selected]
+            if folder_payload is not None:
+                payload.append(folder_payload)
+            elif folder_errors:
+                diagnostics["folder_lookup_failures"] = 1
+
+        _vidyagram_walk(row, payload, items, visited, diagnostics=diagnostics,
+                        seen_urls=seen_urls)
+        unresolved = diagnostics.get("unresolved_media_fields", 0)
+        unclassified = diagnostics.get("unclassified_media_fields", 0)
+        folder_failures = diagnostics.get("folder_lookup_failures", 0)
+        if unresolved:
+            warnings.append("{} media field(s) did not contain a direct URL or plain-URL Base64 value; protected/encrypted references were not altered.".format(unresolved))
+        if unclassified:
+            warnings.append("{} URL field(s) were found but could not be confidently classified as video or PDF.".format(unclassified))
+        if folder_failures:
+            warnings.append("{} folder request(s) failed; resources from the authenticated catalog response were still processed.".format(folder_failures))
+        if not items:
+            warnings.append("No directly accessible video/PDF URLs were returned for this account and batch. Check account entitlement or the provider's authorized playback response.")
 
     if row.kind == "appx_universal" and row.slug == "yodha":
         # Run the current folder-tree extractor first, then also run the original
