@@ -676,7 +676,7 @@ def _vidyagram_login(username: str, password: str, token: str = "", user_id: str
             except Exception:
                 pass
             detail = re.sub(
-                r"(?i)(password|token|authorization|cookie|email|mobile|phone)\\s*[:=]\\s*[^,; ]+",
+                r"(?i)(password|token|authorization|cookie|email|mobile|phone)\s*[:=]\s*[^,; ]+",
                 r"\\1=[redacted]", detail
             )
             suffix = f": {detail[:140]}" if detail else ""
