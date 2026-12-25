@@ -677,7 +677,7 @@ def _vidyagram_login(username: str, password: str, token: str = "", user_id: str
                 pass
             detail = re.sub(
                 r"(?i)(password|token|authorization|cookie|email|mobile|phone)\s*[:=]\s*[^,; ]+",
-                r"\\1=[redacted]", detail
+                r"\1=[redacted]", detail
             )
             suffix = f": {detail[:140]}" if detail else ""
             if response.status_code >= 500 and not detail:
