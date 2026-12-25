@@ -74,15 +74,26 @@ class VidyagramAdapterTests(unittest.TestCase):
         self.assertEqual(http.calls[0][2], {"email": "student@example.test", "password": "test-password"})
         adapters._SESSIONS.pop(result["session_id"], None)
 
-    def test_mobile_login_routes_to_mobile_endpoint(self):
+    def test_numeric_id_password_login_uses_password_endpoint_not_otp_endpoint(self):
         http = FakeVidyagramHTTP()
         with patch.object(adapters.requests, "Session", lambda: http):
             result = adapters.login(
-                "vidyagram", username="+91 9876543210", password="test-password"
+                "vidyagram", username="9876543210", password="test-password"
             )
-        self.assertTrue(http.calls[0][1].endswith("/api/users/mobile-login"))
-        self.assertEqual(http.calls[0][2], {"mobileNumber": "+91 9876543210", "password": "test-password"})
+        self.assertTrue(http.calls[0][1].endswith("/api/users/login"))
+        self.assertNotIn("/api/users/mobile-login", http.calls[0][1])
+        self.assertEqual(http.calls[0][2], {"email": "9876543210", "password": "test-password"})
         self.assertEqual(adapters._get(result["session_id"]).kind, "vidyagram")
+        adapters._SESSIONS.pop(result["session_id"], None)
+
+    def test_compact_id_password_login_uses_password_endpoint(self):
+        http = FakeVidyagramHTTP()
+        with patch.object(adapters.requests, "Session", lambda: http):
+            result = adapters.login(
+                "vidyagram", username="9876543210*test-password"
+            )
+        self.assertTrue(http.calls[0][1].endswith("/api/users/login"))
+        self.assertEqual(http.calls[0][2], {"email": "9876543210", "password": "test-password"})
         adapters._SESSIONS.pop(result["session_id"], None)
 
     def test_mobile_login_surfaces_safe_backend_error_detail(self):
