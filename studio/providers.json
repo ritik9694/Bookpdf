@@ -322,8 +322,8 @@
       "video",
       "pdf"
     ],
-    "status": "needs_live_verification",
-    "notes": "Ported from the original Txtextractor plugins/vidya.py workflow: TeachX/AppX form login, authenticated mycourse catalogue, subject → topic → topic-content extraction, and AES-128-CBC decoding of provider-returned media URLs. Live account verification is still required."
+    "status": "web_api_ready",
+    "notes": "Ported from the original Txtextractor plugins/vidya.py workflow: TeachX/AppX form login, authenticated mycourse catalogue, subject → topic → topic-content extraction, and AES-128-CBC decoding of provider-returned media URLs. Adapter is wired; real-account login and media playback still need live verification."
   },
   {
     "name": "Khan Global Studies (KGS)",
