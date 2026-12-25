@@ -222,6 +222,39 @@ class VidyagramAdapterTests(unittest.TestCase):
             "https://vidyagram-recorded.b-cdn.net/notes/lesson-1.pdf?token=provider-issued"
         )
 
+    def test_playback_prefers_provider_issued_path_token_over_query_token(self):
+        query_url = "https://vidyagram-recorded.b-cdn.net/781/course/hls/master.m3u8?token=query-issued&token_path=%2F781%2Fcourse%2Fhls%2F&expires=9999999999"
+        path_url = "https://vidyagram-recorded.b-cdn.net/bcdn_token=path-issued&expires=9999999999&token_path=%2F781%2Fcourse%2Fhls%2F/781/course/hls/master.m3u8"
+
+        class DualURLHTTP(FakeVidyagramHTTP):
+            def post(self, url, json=None, **kwargs):
+                if url.endswith("/api/courses/by-id-2"):
+                    return FakeResponse({"data": {"title": "Dual URL Demo"}})
+                raise AssertionError("Unexpected POST: " + url)
+
+            def get(self, url, params=None, **kwargs):
+                if url.endswith("/api/courses/batch-1/folder"):
+                    return FakeResponse({"data": {"classes": [{
+                        "classId": "class-dual", "title": "Dual URL Lesson"
+                    }]}})
+                if url.endswith("/api/classes/class-dual/playback"):
+                    return FakeResponse({"data": {
+                        "url": query_url,
+                        "bcdnUrl": path_url
+                    }})
+                raise AssertionError("Unexpected GET: " + url)
+
+        http = DualURLHTTP()
+        row = adapters.ProviderSession(
+            slug="vidyagram", kind="vidyagram", http=http,
+            user_id="user-42", token="test-jwt",
+            extra={"catalog": [{"_id": "batch-1", "name": "Dual URL Demo"}]}
+        )
+        result = adapters._vidyagram_path_extract(row, "batch-1", row.extra["catalog"][0])
+        videos = [x for x in result["items"] if x["type"] == "video"]
+        self.assertEqual(len(videos), 1)
+        self.assertEqual(videos[0]["url"], path_url)
+
     def test_authenticated_batch_extracts_hls_and_pdf(self):
         http = FakeVidyagramHTTP()
         row = adapters.ProviderSession(
@@ -234,9 +267,11 @@ class VidyagramAdapterTests(unittest.TestCase):
         videos = [x for x in extracted["items"] if x["type"] == "video"]
         pdfs = [x for x in extracted["items"] if x["type"] == "pdf"]
         self.assertEqual(len(videos), 1)
-        self.assertEqual(len(pdfs), 1)
+        self.assertEqual(len(pdfs), 2)
         self.assertIn("master.m3u8", videos[0]["url"])
-        self.assertTrue(pdfs[0]["url"].endswith(".pdf?sig=valid"))
+        self.assertTrue(any(x["url"].endswith(".pdf?sig=valid") for x in pdfs))
+        self.assertTrue(any("current-affairs.pdf" in x["url"] and
+                            x.get("source_kind") == "ebook" for x in pdfs))
         adapters._SESSIONS.pop(result["session_id"], None)
 
     def test_ebooks_endpoint_extracts_pdf_resources(self):
