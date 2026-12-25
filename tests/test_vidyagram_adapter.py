@@ -98,6 +98,22 @@ class VidyagramAdapterTests(unittest.TestCase):
                     "vidyagram", username="9876543210", password="test-password"
                 )
 
+    def test_mobile_login_surfaces_field_validation_errors(self):
+        class RejectingHTTP(FakeVidyagramHTTP):
+            def post(self, url, json=None, **kwargs):
+                self.calls.append(("POST", url, json))
+                return FakeResponse({
+                    "message": "Validation failed",
+                    "errors": {"phoneNumber": ["phoneNumber is required"]}
+                }, status_code=400)
+
+        http = RejectingHTTP()
+        with patch.object(adapters.requests, "Session", lambda: http):
+            with self.assertRaisesRegex(ValueError, "phoneNumber: phoneNumber is required"):
+                adapters.login(
+                    "vidyagram", username="9876543210", password="test-password"
+                )
+
     def test_active_catalog_includes_ebooks_pack(self):
         http = FakeVidyagramHTTP()
         row = adapters.ProviderSession(
