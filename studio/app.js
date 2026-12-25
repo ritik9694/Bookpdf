@@ -220,9 +220,9 @@ function webProviderFields(){
  const appx=(p?.adapter==="appx"&&slug!=="periodic-pathshala")||slug==="appx-universal"||slug==="parmar-academy"||slug==="yodha";
  const fixedApi=slug==="vidyagram";
  $("#webBaseWrap").hidden=!(appx||fixedApi||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh");
- $("#webBaseUrl").placeholder=fixedApi?"https://vidyabiharapi.teachx.in":slug==="moodle"?"https://your-moodle-domain.com":slug==="graphy"?"https://your-graphy-portal.com":slug==="trainercentral"?"https://your-trainercentral-portal.com":slug==="utkarsh"?"https://e-utkarsh.com":"https://institute-api-origin.com";
+ $("#webBaseUrl").placeholder=fixedApi?"https://backend.vidyagramar.com":slug==="moodle"?"https://your-moodle-domain.com":slug==="graphy"?"https://your-graphy-portal.com":slug==="trainercentral"?"https://your-trainercentral-portal.com":slug==="utkarsh"?"https://e-utkarsh.com":"https://institute-api-origin.com";
  $("#webBaseUrl").readOnly=fixedApi;
- if(fixedApi) $("#webBaseUrl").value="https://vidyabiharapi.teachx.in";
+ if(fixedApi) $("#webBaseUrl").value="https://backend.vidyagramar.com";
  $("#appxTokenFileWrap").hidden=!appx;
  if(!fixedApi&&(appx||slug==="moodle"||slug==="graphy"||slug==="trainercentral"||slug==="utkarsh")) $("#webBaseUrl").value=(p?.base_url||"").trim()||(slug==="yodha"?"https://yodhaappapi.classx.co.in":"");
  const tokenOnly=webTokenOnly.has(slug)||mode==="bearer"||mode==="header", noAuth=mode==="none";
