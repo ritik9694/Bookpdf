@@ -67,13 +67,17 @@ class VidyagramAdapterTests(unittest.TestCase):
         class TokenSession:
             def __init__(self):
                 self.headers = {}
-        with patch.object(adapters.requests, "Session", TokenSession):
+        with patch.object(adapters.cloudscraper, "create_scraper", TokenSession):
             result = adapters.login("vidyagram", token="Bearer test-token",
                                     user_id="explicit-user-9")
         row = adapters._get(result["session_id"])
+        self.assertEqual(row.slug, "vidyagram")
+        self.assertEqual(row.kind, "appx_universal")
         self.assertEqual(row.user_id, "explicit-user-9")
         self.assertEqual(row.token, "test-token")
-        self.assertEqual(row.http.headers.get("Authorization"), "Bearer test-token")
+        self.assertEqual(row.http.headers.get("Authorization"), "test-token")
+        self.assertEqual(row.http.headers.get("User-ID"), "explicit-user-9")
+        self.assertEqual(row.extra["base"], "https://vidyabiharapi.teachx.in")
         adapters._SESSIONS.pop(result["session_id"], None)
 
     def test_authenticated_course_folder_traversal_and_playback_resolution(self):
