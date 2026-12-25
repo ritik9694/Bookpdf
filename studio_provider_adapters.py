@@ -982,7 +982,10 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
                              "Accept": "application/json, text/plain, */*",
                              "User-Agent": "Mozilla/5.0"})
         auth = token.strip().removeprefix("Bearer ").strip()
-        user_id = ""
+        # When an existing bearer token is supplied, the provider may not
+        # return a profile object; preserve the explicitly supplied account ID
+        # for by-id-2 and path-based folder requests.
+        user_id = str(user_id or "").strip()
         if auth:
             http.headers["Authorization"] = "Bearer " + auth
         else:
@@ -1026,7 +1029,7 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
             http.headers["Authorization"] = "Bearer " + auth
             user = data.get("user") if isinstance(data.get("user"), dict) else {}
             user_id = (_find_user_id(data) or
-                       str(user.get("_id") or user.get("id") or ""))
+                       str(user.get("_id") or user.get("id") or "") or user_id)
         row = ProviderSession(slug, "vidyagram", http, user_id, auth, extra={"catalog": []})
         return _store(row)
     if slug in CLASSX or slug in RWA or slug == "samyak-ias":
