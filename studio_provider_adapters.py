@@ -2033,6 +2033,10 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
             payload = _json(row.http.get(base + "/api/ebooks/all", timeout=35),
                             "Vidyagram e-books")
             title = "Vidyagram E-Books & PDFs"
+            _vidyagram_walk(row, payload, items, visited, diagnostics=diagnostics,
+                            seen_urls=seen_urls)
+            if not items:
+                warnings.append("No directly accessible PDF URLs were returned by the authenticated e-books endpoint.")
         else:
             catalog = row.extra.get("catalog") or _vidyagram_catalog(row)
             selected = next((x for x in catalog if _vidyagram_id(x) == batch_id), None)
