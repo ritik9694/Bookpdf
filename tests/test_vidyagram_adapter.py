@@ -104,7 +104,7 @@ class VidyagramAdapterTests(unittest.TestCase):
 
         http = RejectingHTTP()
         with patch.object(adapters.requests, "Session", lambda: http):
-            with self.assertRaisesRegex(ValueError, "HTTP 400: Mobile number is not registered"):
+            with self.assertRaisesRegex(ValueError, "Vidyagram login failed \\(HTTP 400\\): Mobile number is not registered"):
                 adapters.login(
                     "vidyagram", username="9876543210", password="test-password"
                 )
