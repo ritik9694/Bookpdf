@@ -415,6 +415,109 @@ def _vidyagram_walk(row: ProviderSession, value: Any, items: list, visited: set,
                             child_topic, diagnostics, seen_urls)
 
 
+
+def _vidyagram_path_extract(row: ProviderSession, batch_id: str,
+                            selected: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract an authenticated Vidyagram course through its course/folder/playback APIs.
+
+    Folder traversal uses the provider's path-of-folder-names contract. Playback
+    URLs are resolved just-in-time for each class and are never synthesized.
+    """
+    base = "https://backend.vidyagramar.com/api"
+    user_id = str(row.user_id or "0").strip() or "0"
+    warnings: List[str] = []
+    items: List[Dict[str, Any]] = []
+    seen_urls = set()
+    visited_paths = set()
+    visited_classes = set()
+
+    detail = _json(row.http.post(
+        base + "/courses/by-id-2",
+        json={"userId": user_id, "id": str(batch_id)},
+        timeout=30,
+    ), "Vidyagram course details")
+    detail_data = detail.get("data") if isinstance(detail.get("data"), dict) else {}
+    title = str(detail_data.get("title") or _vidyagram_name(selected) or
+                ("Batch " + str(batch_id))).strip()
+    _vidyagram_walk(row, detail_data, items, set(), diagnostics=None,
+                    seen_urls=seen_urls)
+
+    def walk(path_parts: List[str], depth: int = 0) -> None:
+        if depth > 8 or len(visited_paths) >= 500 or len(items) >= MAX_ITEMS:
+            return
+        path_key = tuple(path_parts)
+        if path_key in visited_paths:
+            return
+        visited_paths.add(path_key)
+        params = {"userId": user_id}
+        if path_parts:
+            params["path"] = json.dumps(path_parts, ensure_ascii=False)
+        payload = _json(row.http.get(
+            base + "/courses/" + str(batch_id) + "/folder",
+            params=params,
+            timeout=30,
+        ), "Vidyagram course folder")
+        folder_data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        subject = path_parts[0] if path_parts else "General"
+        topic = path_parts[1] if len(path_parts) > 1 else "General"
+
+        classes = folder_data.get("classes") or []
+        for cls in classes:
+            if not isinstance(cls, dict) or len(items) >= MAX_ITEMS:
+                continue
+            class_id = str(cls.get("classId") or cls.get("_id") or cls.get("id") or "").strip()
+            class_title = str(cls.get("title") or cls.get("name") or "Vidyagram class").strip()
+            if not class_id or class_id in visited_classes:
+                continue
+            visited_classes.add(class_id)
+
+            # Preserve provider-returned PDFs/attachments from class metadata.
+            _vidyagram_walk(row, cls, items, set(), subject, topic,
+                            diagnostics=None, seen_urls=seen_urls)
+
+            try:
+                playback = _json(row.http.get(
+                    base + "/classes/" + class_id + "/playback",
+                    timeout=25,
+                ), "Vidyagram class playback")
+                playback_data = playback.get("data") if isinstance(playback.get("data"), dict) else {}
+                media_url = _safe_url(playback_data.get("url"))
+                if media_url and media_url not in seen_urls:
+                    _item(items, class_title, media_url, "video",
+                          subject=subject, topic=topic,
+                          source_provider="vidyagram",
+                          source_item_id=class_id,
+                          source_course_id=str(batch_id))
+                    seen_urls.add(media_url)
+                elif not media_url:
+                    message = str(playback.get("msg") or playback.get("message") or
+                                  "Playback response did not contain data.url")
+                    warnings.append("{}: {}".format(class_title[:80], message[:120]))
+            except Exception as exc:
+                warnings.append("{}: {}".format(class_title[:80], str(exc)[:140]))
+
+        folders = folder_data.get("folders") or []
+        if isinstance(folders, list):
+            folders = sorted(
+                (x for x in folders if isinstance(x, dict)),
+                key=lambda x: int(x.get("position") or 0)
+                if str(x.get("position") or "0").lstrip("-").isdigit() else 0,
+            )
+            for folder in folders:
+                folder_name = str(folder.get("name") or "").strip()
+                if folder_name:
+                    walk(path_parts + [folder_name], depth + 1)
+
+    walk([])
+    if len(visited_paths) >= 500:
+        warnings.append("Stopped after the 500-folder safety limit.")
+    if len(items) >= MAX_ITEMS:
+        warnings.append("Stopped at the 12,000-resource safety limit.")
+    if not items:
+        warnings.append("No authorized video/PDF URLs were returned. Check course entitlement and the Vidyagram playback response.")
+    return {"batch": {"id": str(batch_id), "name": title},
+            "items": items, "warnings": warnings}
+
 def _vidyagram_catalog(row: ProviderSession) -> List[Dict[str, str]]:
     base = "https://backend.vidyagramar.com"
     payload = _json(row.http.get(base + "/api/courses/active", timeout=30),
@@ -922,7 +1025,8 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
                 raise ValueError("Vidyagram login response did not contain an access token.")
             http.headers["Authorization"] = "Bearer " + auth
             user = data.get("user") if isinstance(data.get("user"), dict) else {}
-            user_id = str(user.get("_id") or user.get("id") or "")
+            user_id = (_find_user_id(data) or
+                       str(user.get("_id") or user.get("id") or ""))
         row = ProviderSession(slug, "vidyagram", http, user_id, auth, extra={"catalog": []})
         return _store(row)
     if slug in CLASSX or slug in RWA or slug == "samyak-ias":
@@ -1782,50 +1886,24 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
         return _periodic_folder_extract(row, batch_id, title)
     if row.kind == "vidyagram":
         base = "https://backend.vidyagramar.com"
-        diagnostics: Dict[str, Any] = {}
-        seen_urls = set()
-        visited = {batch_id} if batch_id != "VG-EBOOKS-PACK" else set()
         if batch_id == "VG-EBOOKS-PACK":
             payload = _json(row.http.get(base + "/api/ebooks/all", timeout=35),
                             "Vidyagram e-books")
             title = "Vidyagram E-Books & PDFs"
+            diagnostics: Dict[str, Any] = {}
+            _vidyagram_walk(row, payload, items, set(), diagnostics=diagnostics,
+                            seen_urls=set())
+            if not items:
+                warnings.append("No directly accessible e-book/PDF URLs were returned.")
         else:
             catalog = row.extra.get("catalog") or _vidyagram_catalog(row)
             selected = next((x for x in catalog if _vidyagram_id(x) == batch_id), None)
             if not selected:
                 raise ValueError("Batch is not present in the authenticated Vidyagram active catalog. Refresh batches and try again.")
-            title = _vidyagram_name(selected)
-            # Keep the authenticated catalogue object even when the folder route
-            # returns an empty/partial payload; both can contain unique resources.
-            folder_payload = None
-            folder_errors = []
-            for path in ("/api/course-folders/" + batch_id,
-                         "/courses/folder/" + batch_id):
-                try:
-                    response = row.http.get(base + path, timeout=30)
-                    folder_payload = _json(response, "Vidyagram course folder")
-                    break
-                except Exception as exc:
-                    folder_errors.append(str(exc)[:100])
-            payload = [selected]
-            if folder_payload is not None:
-                payload.append(folder_payload)
-            elif folder_errors:
-                diagnostics["folder_lookup_failures"] = 1
-
-        _vidyagram_walk(row, payload, items, visited, diagnostics=diagnostics,
-                        seen_urls=seen_urls)
-        unresolved = diagnostics.get("unresolved_media_fields", 0)
-        unclassified = diagnostics.get("unclassified_media_fields", 0)
-        folder_failures = diagnostics.get("folder_lookup_failures", 0)
-        if unresolved:
-            warnings.append("{} media field(s) did not contain a direct URL or plain-URL Base64 value; protected/encrypted references were not altered.".format(unresolved))
-        if unclassified:
-            warnings.append("{} URL field(s) were found but could not be confidently classified as video or PDF.".format(unclassified))
-        if folder_failures:
-            warnings.append("{} folder request(s) failed; resources from the authenticated catalog response were still processed.".format(folder_failures))
-        if not items:
-            warnings.append("No directly accessible video/PDF URLs were returned for this account and batch. Check account entitlement or the provider's authorized playback response.")
+            result = _vidyagram_path_extract(row, batch_id, selected)
+            title = (result.get("batch") or {}).get("name") or _vidyagram_name(selected)
+            items.extend(result.get("items") or [])
+            warnings.extend(result.get("warnings") or [])
 
     if row.kind == "appx_universal" and row.slug == "yodha":
         # Run the current folder-tree extractor first, then also run the original
