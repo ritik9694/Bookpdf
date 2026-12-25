@@ -413,6 +413,20 @@ class StudioApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertTrue(response.json()["results"][0]["playlist"])
 
+    def test_vidyagram_recorded_hls_host_is_allowed_and_other_hosts_remain_blocked(self):
+        url = "https://vidyagram-recorded.b-cdn.net/781/6ace96fc8752d955968b41e0/hls/master.m3u8"
+        parsed = studio_api._validate_hls_proxy_url(url)
+        self.assertEqual(parsed.hostname, "vidyagram-recorded.b-cdn.net")
+
+        with self.assertRaises(ValueError):
+            studio_api._validate_hls_proxy_url(
+                "http://vidyagram-recorded.b-cdn.net/781/asset/hls/master.m3u8"
+            )
+        with self.assertRaises(ValueError):
+            studio_api._validate_hls_proxy_url(
+                "https://untrusted.example/781/asset/hls/master.m3u8"
+            )
+
     def test_transcoded_recordings_allows_non_drm_videos_but_blocks_drm_paths(self):
         safe = "https://transcoded-recordings.classx.co.in/videos/yodhaapp-data/65410/master.m3u8"
         parsed = studio_api._validate_hls_proxy_url(safe)
