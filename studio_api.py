@@ -416,6 +416,7 @@ _HLS_HOSTS = {
     "transcoded-videos-legacy.classx.co.in",
     "appx-recordings-mcdn.akamai.net.in",
     "liveclasses-so.classx.co.in",
+    "vidyagram-recorded.b-cdn.net",
 }
 
 def _hls_fetch(url: str) -> tuple[int, str, bytes]:
@@ -501,11 +502,16 @@ def _validate_hls_proxy_url(raw: str):
     allowed_prefix = {
         "liveclasses-so.classx.co.in": "/live/",
         "appx-recordings-mcdn.akamai.net.in": "/drm/",
+        # Vidyagram's recorded-course CDN stores authorized HLS assets under
+        # numeric course IDs (for example /781/<asset-id>/hls/master.m3u8).
+        "vidyagram-recorded.b-cdn.net": "/",
     }.get(parsed.hostname, "/videos/")
-    allowed_path = parsed.path.startswith(allowed_prefix)
+    path_parts = [part for part in parsed.path.split("/") if part]
+    safe_path = (parsed.path.startswith(allowed_prefix) and
+                 not any(part in (".", "..") for part in path_parts))
     if (parsed.scheme != "https" or parsed.hostname not in _HLS_HOSTS or
             parsed.port not in (None, 443) or parsed.username or parsed.password or
-            parsed.fragment or not allowed_path):
+            parsed.fragment or not safe_path):
         raise ValueError("Only approved HTTPS course-media playlist and segment URLs are allowed.")
     return parsed
 
