@@ -313,17 +313,17 @@
     "name": "Vidyagram",
     "slug": "vidyagram",
     "adapter": "vidyagram",
-    "base_url": "https://vidyabiharapi.teachx.in",
-    "login_path": "/post/userLogin",
-    "batches_path": "/get/mycourse?userid={userid}",
-    "contents_path": "/get/allsubjectfrmlivecourseclass → /get/alltopicfrmlivecourseclass → /get/livecourseclassbycoursesubtopconceptapiv3 (topic-based; no conceptid)",
+    "base_url": "https://backend.vidyagramar.com",
+    "login_path": "/api/users/login · /api/users/mobile-login",
+    "batches_path": "/api/courses/active",
+    "contents_path": "/api/course-folders/{id} · /api/ebooks/all",
     "auth_mode": "login_token",
     "resource_types": [
       "video",
       "pdf"
     ],
     "status": "web_api_ready",
-    "notes": "Ported from the original Txtextractor plugins/vidya.py workflow: TeachX/AppX form login, authenticated mycourse catalogue, subject → topic → topic-content extraction, and AES-128-CBC decoding of provider-returned media URLs. Adapter is wired; real-account login and media playback still need live verification."
+    "notes": "Dedicated authenticated Vidyagram backend adapter. Email/mobile + password or runtime bearer token; active catalogue, course folders and e-books. Signed media URLs are used only when returned to the authenticated account."
   },
   {
     "name": "Khan Global Studies (KGS)",
