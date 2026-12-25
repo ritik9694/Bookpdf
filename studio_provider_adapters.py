@@ -2039,37 +2039,51 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
             if not selected:
                 raise ValueError("Batch is not present in the authenticated Vidyagram active catalog. Refresh batches and try again.")
             title = _vidyagram_name(selected)
-            # Keep the authenticated catalogue object even when the folder route
-            # returns an empty/partial payload; both can contain unique resources.
-            folder_payload = None
-            folder_errors = []
-            for path in ("/api/course-folders/" + batch_id,
-                         "/courses/folder/" + batch_id):
-                try:
-                    response = row.http.get(base + path, timeout=30)
-                    folder_payload = _json(response, "Vidyagram course folder")
-                    break
-                except Exception as exc:
-                    folder_errors.append(str(exc)[:100])
-            payload = [selected]
-            if folder_payload is not None:
-                payload.append(folder_payload)
-            elif folder_errors:
-                diagnostics["folder_lookup_failures"] = 1
 
-        _vidyagram_walk(row, payload, items, visited, diagnostics=diagnostics,
-                        seen_urls=seen_urls)
-        unresolved = diagnostics.get("unresolved_media_fields", 0)
-        unclassified = diagnostics.get("unclassified_media_fields", 0)
-        folder_failures = diagnostics.get("folder_lookup_failures", 0)
-        if unresolved:
-            warnings.append("{} media field(s) did not contain a direct URL or plain-URL Base64 value; protected/encrypted references were not altered.".format(unresolved))
-        if unclassified:
-            warnings.append("{} URL field(s) were found but could not be confidently classified as video or PDF.".format(unclassified))
-        if folder_failures:
-            warnings.append("{} folder request(s) failed; resources from the authenticated catalog response were still processed.".format(folder_failures))
-        if not items:
-            warnings.append("No directly accessible video/PDF URLs were returned for this account and batch. Check account entitlement or the provider's authorized playback response.")
+            # The original Vidyagram Studio flow is course -> folder path ->
+            # class playback. Resolve each class through the authenticated
+            # playback endpoint so the provider returns its current signed URL.
+            path_result = None
+            try:
+                path_result = _vidyagram_path_extract(row, batch_id, selected)
+                title = (path_result.get("batch") or {}).get("name") or title
+                items.extend(path_result.get("items") or [])
+                warnings.extend(path_result.get("warnings") or [])
+            except Exception as exc:
+                warnings.append("Vidyagram course/folder playback flow failed; trying the authenticated folder catalogue: " + str(exc)[:140])
+
+            # Compatibility fallback: some batches expose direct media fields
+            # in the active catalogue or the legacy folder response.
+            if not items:
+                folder_payload = None
+                folder_errors = []
+                for path in ("/api/course-folders/" + batch_id,
+                             "/courses/folder/" + batch_id):
+                    try:
+                        response = row.http.get(base + path, timeout=30)
+                        folder_payload = _json(response, "Vidyagram course folder")
+                        break
+                    except Exception as exc:
+                        folder_errors.append(str(exc)[:100])
+                payload = [selected]
+                if folder_payload is not None:
+                    payload.append(folder_payload)
+                elif folder_errors:
+                    diagnostics["folder_lookup_failures"] = 1
+
+                _vidyagram_walk(row, payload, items, visited, diagnostics=diagnostics,
+                                seen_urls=seen_urls)
+                unresolved = diagnostics.get("unresolved_media_fields", 0)
+                unclassified = diagnostics.get("unclassified_media_fields", 0)
+                folder_failures = diagnostics.get("folder_lookup_failures", 0)
+                if unresolved:
+                    warnings.append("{} media field(s) did not contain a direct URL or plain-URL Base64 value; protected/encrypted references were not altered.".format(unresolved))
+                if unclassified:
+                    warnings.append("{} URL field(s) were found but could not be confidently classified as video or PDF.".format(unclassified))
+                if folder_failures:
+                    warnings.append("{} folder request(s) failed; resources from the authenticated catalog response were still processed.".format(folder_failures))
+            if not items:
+                warnings.append("No directly accessible video/PDF URLs were returned for this account and batch. Check account entitlement or the provider's authorized playback response.")
 
     if row.kind == "appx_universal" and row.slug == "yodha":
         # Run the current folder-tree extractor first, then also run the original
