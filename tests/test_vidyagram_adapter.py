@@ -84,6 +84,19 @@ class VidyagramAdapterTests(unittest.TestCase):
         self.assertEqual(adapters._get(result["session_id"]).kind, "vidyagram")
         adapters._SESSIONS.pop(result["session_id"], None)
 
+    def test_mobile_login_surfaces_safe_backend_error_detail(self):
+        class RejectingHTTP(FakeVidyagramHTTP):
+            def post(self, url, json=None, **kwargs):
+                self.calls.append(("POST", url, json))
+                return FakeResponse({"message": "Mobile number is not registered"}, status_code=400)
+
+        http = RejectingHTTP()
+        with patch.object(adapters.requests, "Session", lambda: http):
+            with self.assertRaisesRegex(ValueError, "HTTP 400: Mobile number is not registered"):
+                adapters.login(
+                    "vidyagram", username="9876543210", password="test-password"
+                )
+
     def test_active_catalog_includes_ebooks_pack(self):
         http = FakeVidyagramHTTP()
         row = adapters.ProviderSession(
