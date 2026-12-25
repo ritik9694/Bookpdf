@@ -2082,35 +2082,6 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 items.extend(path_result.get("items") or [])
                 warnings.extend(path_result.get("warnings") or [])
 
-                # The original Studio output combines the course's 402 class
-                # videos with the account's separate PDF notes library. Fetch
-                # that provider endpoint for every selected course and merge
-                # only PDFs, keeping the fresh signed URLs exactly as issued.
-                try:
-                    ebook_payload = _json(
-                        row.http.get(base + "/api/ebooks/all", timeout=35),
-                        "Vidyagram e-books",
-                    )
-                    ebook_items: List[Dict[str, Any]] = []
-                    ebook_diagnostics: Dict[str, Any] = {}
-                    _vidyagram_walk(
-                        row, ebook_payload, ebook_items, set(),
-                        diagnostics=ebook_diagnostics, seen_urls=set(),
-                    )
-                    existing_urls = {str(item.get("url") or "") for item in items}
-                    for ebook_item in ebook_items:
-                        ebook_url = str(ebook_item.get("url") or "")
-                        if (ebook_item.get("type") == "pdf" and ebook_url and
-                                ebook_url not in existing_urls):
-                            ebook_item["source_provider"] = "vidyagram"
-                            ebook_item["source_kind"] = "ebook"
-                            items.append(ebook_item)
-                            existing_urls.add(ebook_url)
-                    if not any(item.get("type") == "pdf" and
-                               item.get("source_kind") == "ebook" for item in items):
-                        warnings.append("Vidyagram e-books endpoint returned no additional PDF notes.")
-                except Exception as ebook_exc:
-                    warnings.append("Vidyagram PDF notes could not be loaded: " + str(ebook_exc)[:140])
             except Exception as exc:
                 warnings.append("Vidyagram course/folder playback flow failed; trying the authenticated folder catalogue: " + str(exc)[:140])
 
@@ -2144,6 +2115,35 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                     warnings.append("{} URL field(s) were found but could not be confidently classified as video or PDF.".format(unclassified))
                 if folder_failures:
                     warnings.append("{} folder request(s) failed; resources from the authenticated catalog response were still processed.".format(folder_failures))
+            # The original Studio output combines class videos with the
+            # account's separate PDF notes library. Fetch fresh authorized
+            # links even when the course-folder flow needed its fallback.
+            try:
+                ebook_payload = _json(
+                    row.http.get(base + "/api/ebooks/all", timeout=35),
+                    "Vidyagram e-books",
+                )
+                ebook_items: List[Dict[str, Any]] = []
+                ebook_diagnostics: Dict[str, Any] = {}
+                _vidyagram_walk(
+                    row, ebook_payload, ebook_items, set(),
+                    diagnostics=ebook_diagnostics, seen_urls=set(),
+                )
+                existing_urls = {str(item.get("url") or "") for item in items}
+                for ebook_item in ebook_items:
+                    ebook_url = str(ebook_item.get("url") or "")
+                    if (ebook_item.get("type") == "pdf" and ebook_url and
+                            ebook_url not in existing_urls):
+                        ebook_item["source_provider"] = "vidyagram"
+                        ebook_item["source_kind"] = "ebook"
+                        items.append(ebook_item)
+                        existing_urls.add(ebook_url)
+                if not any(item.get("type") == "pdf" and
+                           item.get("source_kind") == "ebook" for item in items):
+                    warnings.append("Vidyagram e-books endpoint returned no additional PDF notes.")
+            except Exception as ebook_exc:
+                warnings.append("Vidyagram PDF notes could not be loaded: " + str(ebook_exc)[:140])
+
             if not items:
                 warnings.append("No directly accessible video/PDF URLs were returned for this account and batch. Check account entitlement or the provider's authorized playback response.")
 
