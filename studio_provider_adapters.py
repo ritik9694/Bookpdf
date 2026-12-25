@@ -1090,24 +1090,33 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
             if not username.strip() or not password:
                 raise ValueError("Vidyagram mobile/email and password, or a valid access token, are required.")
             identity = username.strip()
-            # Accept common phone input forms (+country code, spaces, hyphens),
-            # instead of accidentally routing them to email login.
+            secret = password
+            # The reference Studio accepts a compact Phone*Pass value as well
+            # as separate identity/password fields.
+            if "*" in identity and not secret:
+                identity, secret = identity.split("*", 1)
+                identity, secret = identity.strip(), secret
+            if not identity or not secret:
+                raise ValueError("Enter Vidyagram mobile/email and password, or a valid access token.")
+            # Accept common phone input forms (+country code, spaces, hyphens).
             mobile_login = ("@" not in identity and
                             bool(re.fullmatch(r"\+?[0-9\s().-]{8,24}", identity)) and
                             sum(ch.isdigit() for ch in identity) >= 8)
             endpoint = "/api/users/mobile-login" if mobile_login else "/api/users/login"
             body = ({"mobile": identity, "mobileNumber": identity, "phone": identity,
-                     "phoneNumber": identity, "username": identity, "password": password}
+                     "phoneNumber": identity, "username": identity, "password": secret}
                     if mobile_login else {"email": identity, "username": identity,
-                                          "mobile": identity, "password": password})
+                                          "mobile": identity, "password": secret})
             data = _json(http.post("https://backend.vidyagramar.com" + endpoint,
                                    json=body, timeout=25), "Vidyagram login")
             auth = _find_token(data)
             if not auth:
                 raise ValueError("Vidyagram login response did not contain an access token.")
             http.headers["Authorization"] = "Bearer " + auth
-            user = data.get("user") if isinstance(data.get("user"), dict) else {}
-            user_id = str(user.get("_id") or user.get("id") or "")
+            result_data = data.get("data") if isinstance(data.get("data"), dict) else data
+            user = result_data.get("user") if isinstance(result_data.get("user"), dict) else {}
+            user_id = str(user.get("_id") or user.get("id") or
+                          result_data.get("userId") or result_data.get("userid") or "")
         row = ProviderSession(slug, "vidyagram", http, user_id, auth, extra={"catalog": []})
         return _store(row)
     if slug in CLASSX or slug in RWA or slug == "samyak-ias":
