@@ -62,6 +62,19 @@ class FakeVidyagramSession:
 
 
 class VidyagramAdapterTests(unittest.TestCase):
+    def test_bearer_login_preserves_explicit_user_id(self):
+        class TokenSession:
+            def __init__(self):
+                self.headers = {}
+        with unittest.mock.patch.object(adapters.requests, "Session", TokenSession):
+            result = adapters.login("vidyagram", token="Bearer test-token",
+                                    user_id="explicit-user-9")
+        row = adapters._get(result["session_id"])
+        self.assertEqual(row.user_id, "explicit-user-9")
+        self.assertEqual(row.token, "test-token")
+        self.assertEqual(row.http.headers.get("Authorization"), "Bearer test-token")
+        adapters._SESSIONS.pop(result["session_id"], None)
+
     def test_authenticated_course_folder_traversal_and_playback_resolution(self):
         http = FakeVidyagramSession()
         row = adapters.ProviderSession(
