@@ -630,6 +630,87 @@ def _appx_universal_login(slug, username, password, token, provider_config, user
 
 
 
+def _vidyagram_login(username: str, password: str, token: str = "", user_id: str = "") -> Dict[str, Any]:
+    """Use the exact TeachX login contract from the original Txtextractor Vidyagram handler."""
+    base = "https://vidyabiharapi.teachx.in"
+    http = cloudscraper.create_scraper()
+    auth = str(token or "").strip().removeprefix("Bearer ").strip()
+    uid = str(user_id or "").strip()
+    if not auth:
+        identity, secret = str(username or "").strip(), password
+        if "*" in identity and not secret:
+            identity, secret = identity.split("*", 1)
+        if not identity or not secret:
+            raise ValueError("Enter Vidyagram ID*Password or an existing access token.")
+        # Match plugins/vidya.py: form-urlencoded POST to userLogin. Do not
+        # try generic AppX aliases or the unsupported /post/login fallback.
+        login_headers = {
+            "Auth-Key": "appxapi",
+            "User-Id": "-2",
+            "Authorization": "",
+            "User_app_category": "",
+            "Language": "en",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept-Encoding": "gzip, deflate",
+            "User-Agent": "okhttp/4.9.1",
+        }
+        response = http.post(
+            base + "/post/userLogin",
+            data={"email": identity, "password": secret},
+            headers=login_headers,
+            timeout=(8, 30),
+        )
+        if response.status_code < 200 or response.status_code >= 300:
+            detail = ""
+            try:
+                body = response.json()
+                if isinstance(body, dict):
+                    for key in ("message", "msg", "error", "detail"):
+                        value = body.get(key)
+                        if isinstance(value, str) and value.strip():
+                            detail = value.strip()
+                            break
+                        if isinstance(value, list):
+                            detail = "; ".join(str(x) for x in value[:3])[:140]
+                            break
+            except Exception:
+                pass
+            detail = re.sub(
+                r"(?i)(password|token|authorization|cookie|email|mobile|phone)\\s*[:=]\\s*[^,; ]+",
+                r"\\1=[redacted]", detail
+            )
+            suffix = f": {detail[:140]}" if detail else ""
+            if response.status_code >= 500 and not detail:
+                suffix = ". TeachX login service returned a server error; this is not proof of an incorrect password."
+            raise ValueError(f"Vidyagram login failed (HTTP {response.status_code}){suffix}")
+        payload = _json(response, "Vidyagram login")
+        uid = str(_find_user_id(payload) or uid).strip()
+        auth = str(_find_token(payload) or "").strip()
+        if not uid or not auth:
+            raise ValueError("Vidyagram login response did not contain both userid and token.")
+    if not auth:
+        raise ValueError("A valid Vidyagram access token is required.")
+    http.headers.update({
+        "Host": "vidyabiharapi.teachx.in",
+        "Client-Service": "Appx",
+        "Auth-Key": "appxapi",
+        "User-Id": uid or "-2",
+        "Authorization": auth,
+    })
+    return _store(ProviderSession(
+        "vidyagram", "appx_universal", http, uid or "-2", auth,
+        extra={
+            "base": base,
+            "provider_config": {
+                "base_url": base,
+                "legacy_appx_flow": True,
+                "skip_course_detail": True,
+                "omit_concept_id": True,
+            },
+        },
+    ))
+
+
 def _periodic_pathshala_login(username: str, password: str, provider_config: Dict[str, Any]) -> Dict[str, Any]:
     """Website-compatible login for Periodic Pathshala's authenticated API."""
     base = str(provider_config.get("base_url") or "https://periodicpathshalaapi.akamai.net.in").rstrip("/")
@@ -995,20 +1076,8 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
     if generic_appx:
         return _appx_universal_login(slug, username, password, token, provider_config, user_id)
     if slug == "vidyagram":
-        # Port the exact original Txtextractor plugins/vidya.py workflow:
-        # Vidyagram's Aditya Ranjan account is served by the Vidya Bihar
-        # TeachX/AppX host, not backend.vidyagramar.com's separate login DTO.
-        return _appx_universal_login(
-            "vidyagram", username, password, token,
-            {
-                "base_url": "https://vidyabiharapi.teachx.in",
-                "legacy_appx_flow": True,
-                "skip_course_detail": True,
-                # The original handler requests topic content without conceptid.
-                "omit_concept_id": True,
-            },
-            user_id,
-        )
+        # Dedicated exact port of the original plugins/vidya.py login contract.
+        return _vidyagram_login(username, password, token, user_id)
     if slug in CLASSX or slug in RWA or slug == "samyak-ias":
         if slug in RWA:
             base = RWA[slug]
