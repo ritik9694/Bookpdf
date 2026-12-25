@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from urllib.parse import unquote
 
 import studio_provider_adapters as adapters
@@ -66,7 +67,7 @@ class VidyagramAdapterTests(unittest.TestCase):
         class TokenSession:
             def __init__(self):
                 self.headers = {}
-        with unittest.mock.patch.object(adapters.requests, "Session", TokenSession):
+        with patch.object(adapters.requests, "Session", TokenSession):
             result = adapters.login("vidyagram", token="Bearer test-token",
                                     user_id="explicit-user-9")
         row = adapters._get(result["session_id"])
