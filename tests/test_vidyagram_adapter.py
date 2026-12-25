@@ -71,7 +71,7 @@ class VidyagramAdapterTests(unittest.TestCase):
         self.assertEqual(row.token, "test-jwt")
         self.assertEqual(row.http.headers.get("Authorization"), "Bearer test-jwt")
         self.assertTrue(http.calls[0][1].endswith("/api/users/login"))
-        self.assertEqual(http.calls[0][2]["email"], "student@example.test")
+        self.assertEqual(http.calls[0][2], {"email": "student@example.test", "password": "test-password"})
         adapters._SESSIONS.pop(result["session_id"], None)
 
     def test_mobile_login_routes_to_mobile_endpoint(self):
@@ -81,6 +81,7 @@ class VidyagramAdapterTests(unittest.TestCase):
                 "vidyagram", username="+91 9876543210", password="test-password"
             )
         self.assertTrue(http.calls[0][1].endswith("/api/users/mobile-login"))
+        self.assertEqual(http.calls[0][2], {"mobileNumber": "+91 9876543210", "password": "test-password"})
         self.assertEqual(adapters._get(result["session_id"]).kind, "vidyagram")
         adapters._SESSIONS.pop(result["session_id"], None)
 
