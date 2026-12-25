@@ -115,13 +115,8 @@ $("#rows").onclick=async e=>{const a=e.target.closest("[data-open-resource]");if
 $("#clearBatch").onclick=()=>{if(confirm("Clear all batch items?")){items=[];update()}};
 $("#sample").onclick=()=>{items=[{name:"Sample lecture",url:"https://cdn.example.com/lesson/master.m3u8",type:"video"},{name:"Class notes",url:"https://cdn.example.com/notes.pdf",type:"pdf"}];$("#batchName").value="Studio Demo Batch";$("#batchId").value="DEMO-001";update();view("batch")};
 $("#import").onclick=()=>$("#file").click();$("#file").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text()),a=Array.isArray(d)?d:(d.items||[]);items=a.map((x,i)=>{const u=x.source_url||x.original_url||x.url||x.link||x.download_link||"";return{name:x.name||x.title||"Resource "+(i+1),url:u,type:x.type||typ(u),subject:x.subject||"",topic:x.topic||"",faculty:x.faculty||x.teacher||x.instructor||"",sequence:x.sequence||x.order||i+1,source_provider:x.source_provider||"",source_batch_id:x.source_batch_id||"",source_item_id:x.source_item_id||"",source_parent_id:x.source_parent_id||"",source_page_start:Number(x.source_page_start||0),source_kind:x.source_kind||"",key:String(x.key||x.media_key||"")}}).filter(x=>x.url);if(d.batch){$("#batchName").value=d.batch.name||"Imported Batch";$("#batchId").value=d.batch.id||"";$("#description").value=d.batch.description||""}update();alert("Imported "+items.length+" items")}catch(err){alert("Invalid JSON: "+err.message)}e.target.value=""};
-function browserPlayerUrl(raw){
- try{const u=new URL(String(raw||""));if(u.protocol==="https:"&&u.hostname==="vidyagram-recorded.b-cdn.net"&&/\.m3u8(?:\?|$)/i.test(String(raw)))return location.origin+"/watch?url="+encodeURIComponent(String(raw));}catch(e){}
- return String(raw||"");
-}
 function manifest(){
- const exported=items.map(x=>{const player= x.type==="video"?browserPlayerUrl(x.url):x.url;if(player!==x.url)return{...x,url:player,source_url:x.url,player_url:player};return{...x}});
- return{schemaVersion:1,batch:{name:$("#batchName").value,id:$("#batchId").value,description:$("#description").value},items:exported,total:exported.length,generatedAt:new Date().toISOString()}
+ return{schemaVersion:1,batch:{name:$("#batchName").value,id:$("#batchId").value,description:$("#description").value},items:items.map(x=>({...x,url:x.url})),total:items.length,generatedAt:new Date().toISOString()}
 }
 function save(name,data,type){const blob=new Blob([data],{type}),u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download=name;a.style.display="none";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)}
 function safeFileName(value){return String(value||"batch").normalize("NFKD").replace(/[^a-zA-Z0-9._-]+/g,"-").replace(/^-+|-+$/g,"").slice(0,80)||"batch"}
@@ -156,7 +151,7 @@ function txtExport(){
   if(topic&&topic!==currentTopic){currentTopic=topic;out.push("","TOPIC: "+topic)}
   if(x.type==="video"){lesson++;out.push(String(lesson)+". "+x.name+(qualityOf(x.url)?" ["+qualityOf(x.url)+"p]":""))}
   else out.push((x.type||"RESOURCE").toUpperCase()+": "+x.name);
-  const playable=x.type==="video"?browserPlayerUrl(x.url):x.url;out.push(playable+(x.key?"*"+x.key:""));
+  out.push(x.url+(x.key?"*"+x.key:""));
  }
  return out.join("\n")+"\n";
 }
