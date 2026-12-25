@@ -1096,16 +1096,13 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
                 identity, secret = identity.strip(), secret
             if not identity or not secret:
                 raise ValueError("Enter Vidyagram mobile/email and password, or a valid access token.")
-            # Accept common phone input forms (+country code, spaces, hyphens).
-            mobile_login = ("@" not in identity and
-                            bool(re.fullmatch(r"\+?[0-9\s().-]{8,24}", identity)) and
-                            sum(ch.isdigit() for ch in identity) >= 8)
-            endpoint = "/api/users/mobile-login" if mobile_login else "/api/users/login"
-            # The Vidyagram API validates a strict login schema. Sending
-            # multiple aliases (mobile/phone/username together) causes HTTP 400
-            # "Validation failed" even when the credentials are otherwise valid.
-            body = ({"mobileNumber": identity, "password": secret}
-                    if mobile_login else {"email": identity, "password": secret})
+            # The original Vidyagram Studio documents Phone*Password / ID*Password
+            # login against /api/users/login. /api/users/mobile-login is the
+            # separate OTP flow (the backend responds "otp: Required"), so never
+            # route a password login there, even when the ID is numeric.
+            endpoint = "/api/users/login"
+            # Keep the API's single-field credential schema; do not send aliases.
+            body = {"email": identity, "password": secret}
             response = http.post("https://backend.vidyagramar.com" + endpoint,
                                   json=body, timeout=25)
             if response.status_code < 200 or response.status_code >= 300:
