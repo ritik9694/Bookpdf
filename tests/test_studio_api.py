@@ -122,20 +122,31 @@ class StudioApiTests(unittest.TestCase):
             def __init__(self):
                 self.headers = {}
             def post(self, url, **kwargs):
-                self.login_url = url
-                return FakeResponse({"data": {"access_token": "vg-test-jwt",
-                                              "user": {"_id": "user-1"}}})
-            def get(self, url, **kwargs):
+                if url.endswith("/api/users/mobile-login"):
+                    return FakeResponse({"data": {"access_token": "vg-test-jwt",
+                                                  "user": {"_id": "user-1"}}})
+                if url.endswith("/api/courses/by-id-2"):
+                    self.course_detail_body = kwargs.get("json")
+                    return FakeResponse({"data": {"title": "CALCULATION KING – ULTRA CALCI BATCH 1.1"}})
+                raise AssertionError("Unexpected Vidyagram POST: " + url)
+            def get(self, url, params=None, **kwargs):
+                params = params or {}
                 if url.endswith("/api/courses/active"):
                     return FakeResponse({"data": [
                         {"_id": "6af60687ffad9f2e8208e5cb",
                          "title": "CALCULATION KING – ULTRA CALCI BATCH 1.1"}
                     ]})
-                if url.endswith("/api/course-folders/6af60687ffad9f2e8208e5cb"):
-                    return FakeResponse({"data": [
-                        {"title": "Lecture 1", "videoUrl": "https://cdn.example.in/lesson.m3u8",
-                         "pdfUrl": "https://cdn.example.in/notes.pdf"}
-                    ]})
+                if url.endswith("/api/courses/6af60687ffad9f2e8208e5cb/folder"):
+                    return FakeResponse({"data": {
+                        "classes": [{
+                            "classId": "class-1",
+                            "title": "Lecture 1",
+                            "pdfUrl": "https://cdn.example.in/notes.pdf"
+                        }],
+                        "folders": []
+                    }})
+                if url.endswith("/api/classes/class-1/playback"):
+                    return FakeResponse({"data": {"url": "https://cdn.example.in/lesson.m3u8"}})
                 raise AssertionError("Unexpected Vidyagram URL: " + url)
 
         with patch.object(studio_provider_adapters.requests, "Session", FakeSession):
@@ -151,9 +162,12 @@ class StudioApiTests(unittest.TestCase):
                                           json={"session_id": session_id,
                                                 "batch_id": "6af60687ffad9f2e8208e5cb"})
             self.assertEqual(extracted.status_code, 200)
-            self.assertEqual([x["type"] for x in extracted.json()["items"]], ["video", "pdf"])
-            self.assertEqual(extracted.json()["items"][0]["url"],
-                             "https://cdn.example.in/lesson.m3u8")
+            items = extracted.json()["items"]
+            self.assertEqual({x["type"] for x in items}, {"video", "pdf"})
+            self.assertTrue(any(x["url"] == "https://cdn.example.in/lesson.m3u8"
+                                for x in items))
+            self.assertTrue(any(x["url"] == "https://cdn.example.in/notes.pdf"
+                                for x in items))
             self.client.post("/api/adapters/vidyagram/logout", json={"session_id": session_id})
 
 
