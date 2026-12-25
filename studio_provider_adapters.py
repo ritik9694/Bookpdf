@@ -1087,8 +1087,6 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
         if auth:
             http.headers["Authorization"] = "Bearer " + auth
         else:
-            if not username.strip() or not password:
-                raise ValueError("Vidyagram mobile/email and password, or a valid access token, are required.")
             identity = username.strip()
             secret = password
             # The reference Studio accepts a compact Phone*Pass value as well
