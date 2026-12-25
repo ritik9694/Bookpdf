@@ -1105,8 +1105,31 @@ def login(slug: str, username: str = "", password: str = "", token: str = "", pr
                      "phoneNumber": identity, "username": identity, "password": secret}
                     if mobile_login else {"email": identity, "username": identity,
                                           "mobile": identity, "password": secret})
-            data = _json(http.post("https://backend.vidyagramar.com" + endpoint,
-                                   json=body, timeout=25), "Vidyagram login")
+            response = http.post("https://backend.vidyagramar.com" + endpoint,
+                                  json=body, timeout=25)
+            if response.status_code < 200 or response.status_code >= 300:
+                detail = ""
+                try:
+                    error_payload = response.json()
+                    if isinstance(error_payload, dict):
+                        for key in ("message", "msg", "error", "detail"):
+                            value = error_payload.get(key)
+                            if isinstance(value, str) and value.strip():
+                                detail = value.strip()
+                                break
+                            if isinstance(value, list):
+                                detail = "; ".join(str(x) for x in value[:3])[:160]
+                                break
+                except Exception:
+                    pass
+                detail = re.sub(
+                    r"(?i)(password|token|authorization|cookie|email|mobile|phone)\\s*[:=]\\s*[^,; ]+",
+                    r"\\1=[redacted]", detail
+                )
+                detail = re.sub(r"\\b\\d{8,}\\b", "[redacted-number]", detail)
+                suffix = f": {detail[:180]}" if detail else ""
+                raise ValueError(f"Vidyagram login failed (HTTP {response.status_code}){suffix}")
+            data = _json(response, "Vidyagram login")
             auth = _find_token(data)
             if not auth:
                 raise ValueError("Vidyagram login response did not contain an access token.")
