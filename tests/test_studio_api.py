@@ -164,8 +164,9 @@ class StudioApiTests(unittest.TestCase):
 
         fake = FakeSession()
         with patch.object(studio_provider_adapters.cloudscraper, "create_scraper", lambda: fake):
+            # Match the original bot's supported ID*Password input format.
             login = self.client.post("/api/adapters/vidyagram/login", json={
-                "username": "9876543210", "password": "test-password"
+                "username": "9876543210*test-password"
             })
             self.assertEqual(login.status_code, 200)
             self.assertEqual(fake.login_request[0],
