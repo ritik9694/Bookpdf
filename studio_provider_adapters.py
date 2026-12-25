@@ -439,8 +439,25 @@ def _vidyagram_path_extract(row: ProviderSession, batch_id: str,
     detail_data = detail.get("data") if isinstance(detail.get("data"), dict) else {}
     title = str(detail_data.get("title") or _vidyagram_name(selected) or
                 ("Batch " + str(batch_id))).strip()
-    _vidyagram_walk(row, detail_data, items, set(), diagnostics=None,
-                    seen_urls=seen_urls)
+
+    def add_pdf_resources(value: Any, prefix: str, subject: str, topic: str) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if isinstance(child, str):
+                    link = _safe_url(child)
+                    if (link and ("pdf" in str(key).lower() or
+                                  "document" in str(key).lower() or
+                                  urlparse(link).path.lower().endswith(".pdf")) and
+                            link not in seen_urls):
+                        _item(items, value.get("title") or prefix, link, "pdf",
+                              subject=subject, topic=topic,
+                              source_provider="vidyagram")
+                        seen_urls.add(link)
+                elif isinstance(child, (dict, list)):
+                    add_pdf_resources(child, prefix, subject, topic)
+        elif isinstance(value, list):
+            for child in value:
+                add_pdf_resources(child, prefix, subject, topic)
 
     def walk(path_parts: List[str], depth: int = 0) -> None:
         if depth > 8 or len(visited_paths) >= 500 or len(items) >= MAX_ITEMS:
@@ -471,9 +488,9 @@ def _vidyagram_path_extract(row: ProviderSession, batch_id: str,
                 continue
             visited_classes.add(class_id)
 
-            # Preserve provider-returned PDFs/attachments from class metadata.
-            _vidyagram_walk(row, cls, items, set(), subject, topic,
-                            diagnostics=None, seen_urls=seen_urls)
+            # Preserve PDFs/notes from class metadata without trusting any
+            # cached video URL; the playback endpoint below is the fresh source.
+            add_pdf_resources(cls, class_title, subject, topic)
 
             try:
                 playback = _json(row.http.get(
@@ -506,6 +523,9 @@ def _vidyagram_path_extract(row: ProviderSession, batch_id: str,
             for folder in folders:
                 folder_name = str(folder.get("name") or "").strip()
                 if folder_name:
+                    # Match the provider's reference adapter's polite traversal
+                    # cadence and avoid hammering the folder endpoint.
+                    time.sleep(0.15)
                     walk(path_parts + [folder_name], depth + 1)
 
     walk([])
