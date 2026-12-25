@@ -76,7 +76,7 @@ class VidyagramAdapterTests(unittest.TestCase):
         self.assertEqual(row.user_id, "explicit-user-9")
         self.assertEqual(row.token, "test-token")
         self.assertEqual(row.http.headers.get("Authorization"), "test-token")
-        self.assertEqual(row.http.headers.get("User-ID"), "explicit-user-9")
+        self.assertEqual({k.lower(): v for k, v in row.http.headers.items()}.get("user-id"), "explicit-user-9")
         self.assertEqual(row.extra["base"], "https://vidyabiharapi.teachx.in")
         adapters._SESSIONS.pop(result["session_id"], None)
 
