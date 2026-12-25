@@ -137,6 +137,46 @@ class VidyagramAdapterTests(unittest.TestCase):
         })
         self.assertTrue(any(x["id"] == "VG-EBOOKS-PACK" for x in result))
 
+    def test_original_course_folder_and_class_playback_flow(self):
+        class PathHTTP(FakeVidyagramHTTP):
+            def post(self, url, json=None, **kwargs):
+                self.calls.append(("POST", url, json))
+                if url.endswith("/api/courses/by-id-2"):
+                    return FakeResponse({"data": {"title": "Aditya Maths Batch"}})
+                raise AssertionError("Unexpected POST: " + url)
+
+            def get(self, url, params=None, **kwargs):
+                self.calls.append(("GET", url, {"params": params}))
+                if url.endswith("/api/courses/batch-1/folder"):
+                    path = (params or {}).get("path")
+                    if path:
+                        return FakeResponse({"data": {"classes": [{
+                            "classId": "class-2", "title": "Ratio Lecture",
+                            "pdfUrl": "https://cdn.example.test/ratio-notes.pdf"
+                        }]}})
+                    return FakeResponse({"data": {"classes": [{
+                        "classId": "class-1", "title": "Number System",
+                        "pdfUrl": "https://cdn.example.test/number-notes.pdf"
+                    }], "folders": [{"name": "Arithmetic"}]}})
+                if url.endswith("/api/classes/class-1/playback"):
+                    return FakeResponse({"data": {"url": "https://cdn.example.test/number/master.m3u8?sig=one"}})
+                if url.endswith("/api/classes/class-2/playback"):
+                    return FakeResponse({"data": {"url": "https://cdn.example.test/ratio/master.m3u8?sig=two"}})
+                raise AssertionError("Unexpected GET: " + url)
+
+        http = PathHTTP()
+        row = adapters.ProviderSession(
+            slug="vidyagram", kind="vidyagram", http=http,
+            user_id="user-42", token="test-jwt",
+            extra={"catalog": [{"_id": "batch-1", "name": "Vidyagram Demo Batch"}]}
+        )
+        result = adapters._vidyagram_path_extract(row, "batch-1", row.extra["catalog"][0])
+        self.assertEqual(result["batch"]["name"], "Aditya Maths Batch")
+        self.assertEqual(len([x for x in result["items"] if x["type"] == "video"]), 2)
+        self.assertEqual(len([x for x in result["items"] if x["type"] == "pdf"]), 2)
+        self.assertTrue(any(call[1].endswith("/api/courses/batch-1/folder") for call in http.calls))
+        self.assertTrue(any(call[1].endswith("/api/classes/class-1/playback") for call in http.calls))
+
     def test_authenticated_batch_extracts_hls_and_pdf(self):
         http = FakeVidyagramHTTP()
         row = adapters.ProviderSession(
