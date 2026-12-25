@@ -1,3 +1,4 @@
+import base64
 import unittest
 from unittest.mock import patch
 
@@ -72,6 +73,9 @@ class VidyagramAdapterTests(unittest.TestCase):
         self.assertEqual(row.http.headers.get("Authorization"), "Bearer test-jwt")
         self.assertTrue(http.calls[0][1].endswith("/api/users/login"))
         self.assertEqual(http.calls[0][2], {"email": "student@example.test", "password": "test-password"})
+        self.assertEqual(http.headers.get("Origin"), "https://www.vidyagram.online")
+        self.assertEqual(http.headers.get("Referer"), "https://www.vidyagram.online/")
+        self.assertEqual(http.headers.get("Content-Type"), "application/json")
         adapters._SESSIONS.pop(result["session_id"], None)
 
     def test_numeric_id_password_login_uses_password_endpoint_not_otp_endpoint(self):
@@ -176,6 +180,47 @@ class VidyagramAdapterTests(unittest.TestCase):
         self.assertEqual(len([x for x in result["items"] if x["type"] == "pdf"]), 2)
         self.assertTrue(any(call[1].endswith("/api/courses/batch-1/folder") for call in http.calls))
         self.assertTrue(any(call[1].endswith("/api/classes/class-1/playback") for call in http.calls))
+
+    def test_signed_bunny_path_url_and_base64_pdf_are_preserved(self):
+        signed_hls = "https://vidyagram-recorded.b-cdn.net/bcdn_token=provider-issued&expires=9999999999&token_path=%2F781%2Fcourse%2Fhls%2F/781/course/hls/master.m3u8"
+
+        class SignedHTTP(FakeVidyagramHTTP):
+            def post(self, url, json=None, **kwargs):
+                self.calls.append(("POST", url, json))
+                if url.endswith("/api/courses/by-id-2"):
+                    return FakeResponse({"data": {"title": "Signed URL Demo"}})
+                raise AssertionError("Unexpected POST: " + url)
+
+            def get(self, url, params=None, **kwargs):
+                self.calls.append(("GET", url, {"params": params}))
+                if url.endswith("/api/courses/batch-1/folder"):
+                    encoded_pdf = base64.b64encode(
+                        b"https://vidyagram-recorded.b-cdn.net/notes/lesson-1.pdf?token=provider-issued"
+                    ).decode("ascii")
+                    return FakeResponse({"data": {"classes": [{
+                        "classId": "class-signed", "title": "Signed Lesson",
+                        "pdfUrl": encoded_pdf
+                    }]}})
+                if url.endswith("/api/classes/class-signed/playback"):
+                    return FakeResponse({"data": {"playbackUrl": signed_hls}})
+                raise AssertionError("Unexpected GET: " + url)
+
+        http = SignedHTTP()
+        row = adapters.ProviderSession(
+            slug="vidyagram", kind="vidyagram", http=http,
+            user_id="user-42", token="test-jwt",
+            extra={"catalog": [{"_id": "batch-1", "name": "Vidyagram Demo Batch"}]}
+        )
+        result = adapters._vidyagram_path_extract(row, "batch-1", row.extra["catalog"][0])
+        videos = [x for x in result["items"] if x["type"] == "video"]
+        pdfs = [x for x in result["items"] if x["type"] == "pdf"]
+        self.assertEqual(len(videos), 1)
+        self.assertEqual(videos[0]["url"], signed_hls)
+        self.assertEqual(len(pdfs), 1)
+        self.assertEqual(
+            pdfs[0]["url"],
+            "https://vidyagram-recorded.b-cdn.net/notes/lesson-1.pdf?token=provider-issued"
+        )
 
     def test_authenticated_batch_extracts_hls_and_pdf(self):
         http = FakeVidyagramHTTP()
