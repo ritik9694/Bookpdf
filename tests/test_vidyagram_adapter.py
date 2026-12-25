@@ -80,6 +80,34 @@ class VidyagramAdapterTests(unittest.TestCase):
         self.assertEqual(row.extra["base"], "https://vidyabiharapi.teachx.in")
         adapters._SESSIONS.pop(result["session_id"], None)
 
+    def test_login_uses_only_original_endpoint_and_reports_safe_500(self):
+        class ErrorResponse:
+            status_code = 500
+            def json(self):
+                return {"message": "Internal Server Error"}
+
+        class ErrorSession:
+            def __init__(self):
+                self.headers = {}
+                self.calls = []
+            def post(self, url, data=None, headers=None, **kwargs):
+                self.calls.append((url, dict(data or {}), dict(headers or {})))
+                return ErrorResponse()
+
+        fake = ErrorSession()
+        with patch.object(adapters.cloudscraper, "create_scraper", lambda: fake):
+            with self.assertRaisesRegex(ValueError, r"Vidyagram login failed \(HTTP 500\)"):
+                adapters.login("vidyagram", username="8115597456",
+                               password="8115597456")
+        self.assertEqual(len(fake.calls), 1)
+        self.assertEqual(fake.calls[0][0],
+                         "https://vidyabiharapi.teachx.in/post/userLogin")
+        self.assertEqual(fake.calls[0][1], {
+            "email": "8115597456", "password": "8115597456"
+        })
+        self.assertEqual(fake.calls[0][2].get("Content-Type"),
+                         "application/x-www-form-urlencoded")
+
     def test_authenticated_course_folder_traversal_and_playback_resolution(self):
         http = FakeVidyagramSession()
         row = adapters.ProviderSession(
