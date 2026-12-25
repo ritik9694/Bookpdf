@@ -158,7 +158,7 @@ class StudioApiTests(unittest.TestCase):
             })
             self.assertEqual(login.status_code, 200)
             self.assertEqual(fake.login_request[0],
-                             "https://backend.vidyagramar.com/api/users/mobile-login")
+                             "https://backend.vidyagramar.com/api/users/login")
             self.assertEqual(fake.login_request[1]["password"], "test-password")
             self.assertEqual(fake.headers.get("Origin"), "https://www.vidyagram.online")
             self.assertEqual(fake.headers.get("Referer"), "https://www.vidyagram.online/")
