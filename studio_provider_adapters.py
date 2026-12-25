@@ -510,18 +510,23 @@ def _vidyagram_path_extract(row: ProviderSession, batch_id: str,
                 # The backend may return the signed HLS URL under different
                 # playback field names. Use only URL fields from this response;
                 # never synthesize, re-sign, or rewrite Bunny CDN tokens.
-                media_url = ""
+                playback_candidates = []
                 for media_key in ("url", "playbackUrl", "playback_url", "hlsUrl",
                                   "hls_url", "videoUrl", "video_url", "streamUrl",
-                                  "stream_url", "src"):
+                                  "stream_url", "bcdnUrl", "bcdn_url", "bunnyUrl",
+                                  "bunny_url", "signedUrl", "signed_url", "src"):
                     candidate = _vidyagram_media_url(playback_data.get(media_key))
                     if not candidate:
                         continue
                     candidate_path = urlparse(candidate).path.lower()
                     if (candidate_path.endswith((".m3u8", ".mp4", ".m4v", ".webm", ".mpd")) or
                             media_key.lower() not in ("url", "src")):
-                        media_url = candidate
-                        break
+                        # Prefer an upstream-issued Bunny path-token URL when
+                        # the response exposes both forms. Never convert or
+                        # re-sign a query-token URL locally.
+                        path_token = "/bcdn_token=" in candidate_path
+                        playback_candidates.append((1 if path_token else 0, candidate))
+                media_url = max(playback_candidates, key=lambda x: x[0])[1] if playback_candidates else ""
                 if media_url and media_url not in seen_urls:
                     _item(items, class_title, media_url, "video",
                           subject=subject, topic=topic,
@@ -2076,6 +2081,36 @@ def extract(session_id: str, batch_id: str) -> Dict[str, Any]:
                 title = (path_result.get("batch") or {}).get("name") or title
                 items.extend(path_result.get("items") or [])
                 warnings.extend(path_result.get("warnings") or [])
+
+                # The original Studio output combines the course's 402 class
+                # videos with the account's separate PDF notes library. Fetch
+                # that provider endpoint for every selected course and merge
+                # only PDFs, keeping the fresh signed URLs exactly as issued.
+                try:
+                    ebook_payload = _json(
+                        row.http.get(base + "/api/ebooks/all", timeout=35),
+                        "Vidyagram e-books",
+                    )
+                    ebook_items: List[Dict[str, Any]] = []
+                    ebook_diagnostics: Dict[str, Any] = {}
+                    _vidyagram_walk(
+                        row, ebook_payload, ebook_items, set(),
+                        diagnostics=ebook_diagnostics, seen_urls=set(),
+                    )
+                    existing_urls = {str(item.get("url") or "") for item in items}
+                    for ebook_item in ebook_items:
+                        ebook_url = str(ebook_item.get("url") or "")
+                        if (ebook_item.get("type") == "pdf" and ebook_url and
+                                ebook_url not in existing_urls):
+                            ebook_item["source_provider"] = "vidyagram"
+                            ebook_item["source_kind"] = "ebook"
+                            items.append(ebook_item)
+                            existing_urls.add(ebook_url)
+                    if not any(item.get("type") == "pdf" and
+                               item.get("source_kind") == "ebook" for item in items):
+                        warnings.append("Vidyagram e-books endpoint returned no additional PDF notes.")
+                except Exception as ebook_exc:
+                    warnings.append("Vidyagram PDF notes could not be loaded: " + str(ebook_exc)[:140])
             except Exception as exc:
                 warnings.append("Vidyagram course/folder playback flow failed; trying the authenticated folder catalogue: " + str(exc)[:140])
 
